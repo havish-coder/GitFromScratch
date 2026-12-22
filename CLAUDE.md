@@ -1,0 +1,60 @@
+# TinyForge
+
+A from-scratch learning clone of Git + GitHub + Actions + CD. The full brief, working rules and grill protocol are imported below and apply in every session.
+
+@docs/BRIEF.md
+
+> **Kickoff grill is complete** (ADR-001 to 007 in `docs/DECISIONS.md`). Ignore the brief's closing "Start now" line. Resume from the current milestone in `docs/PROGRESS.md`.
+
+> **Agent team (ADR-008, overrides brief rule 7).** The main session is the **orchestrator**: it plans, splits each milestone into tasks, and assigns them to worker agents (coder, tester, researcher, code manager, verifier, and more as needed). It then integrates their results and reports to the user. Plan mode, the user's "go", tests-first and the grills stay the same.
+
+## The team (`.claude/agents/`)
+
+| Agent | Model | Owns | Never touches |
+|---|---|---|---|
+| `researcher` | opus | primary sources, real-Git observations in a temp folder | project files |
+| `tester` | sonnet | `tests/`: failing tests first, oracle-based | `src/` |
+| `coder` | sonnet | `src/`: the smallest code that passes, plus a "why" for the explain-back | `tests/` |
+| `verifier` | opus | independent PASS/FAIL against the plan and the oracle, tries to break the work | any project file |
+| `code-manager` | haiku | `docs/`, `CLAUDE.md`, `pyproject.toml`, git hygiene, commits only on the user's ask | `src/`, `tests/` |
+
+**Standard flow per mechanism:** researcher → (user predicts and observes) → tester (red) → coder (green) → verifier (PASS) → code-manager (notes) → orchestrator explains to the user and grills.
+Only one writer per set of files at a time. The orchestrator owns the plan, the integration and the final report.
+
+## Current milestone
+
+**M0: Setup**. See `docs/PROGRESS.md` for status and `docs/DECISIONS.md` for every design decision (ADRs).
+
+## Stack (ADR-001)
+
+- Python 3.13 for `tgit`, the Forge server and the runner.
+- FastAPI for the server (from M5).
+- PostgreSQL in Docker (from M5).
+- API first, then a simple functional UI.
+- Who writes the code: Claude writes the code in small pieces, and the user explains each piece back (ADR-002).
+- Object format: byte-compatible with Git (ADR-003).
+
+## Setup, run, test (PowerShell, from the project root)
+
+```powershell
+py -3.13 -m venv .venv
+.\.venv\Scripts\python -m ensurepip --upgrade   # this machine's venvs come without pip
+.\.venv\Scripts\python -m pip install -e ".[dev]"
+.\.venv\Scripts\python -m pytest -q
+.\.venv\Scripts\tgit --version
+```
+
+## Layout
+
+- `src/tgit/`: the `tgit` package. The `tgit` command maps to `tgit.cli:main`.
+- `tests/`: pytest. `conftest.py` has the `scratch` fixture and the `git` fixture (the isolated real-Git oracle, `run_git`; always pass `cwd=scratch`).
+- `docs/`: BRIEF, DECISIONS (ADRs), PROGRESS, and `learning/NN-<topic>.md` notes.
+
+## Windows rules (must follow)
+
+- Always use `py -3.13` or `.venv`. Plain `python` on this machine is **3.10**.
+- Real Git used as an oracle runs with `-c core.autocrlf=false`. Hash with `git hash-object --no-filters`.
+- `tgit` reads and writes files in **binary mode**. Tree entries default to mode `100644`, because Windows has no exec bit.
+- Tests create `.tgit` repos **only under pytest's `tmp_path`**, never in the project root.
+- The project's own repo has `core.autocrlf false` and `.gitattributes` `* -text`, so files are stored byte-for-byte.
+- Docker must be running before M5 (PostgreSQL) and M7 (runners).
