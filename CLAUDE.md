@@ -12,18 +12,21 @@ A from-scratch learning clone of Git + GitHub + Actions + CD. The full brief, wo
 
 | Agent | Model | Owns | Never touches |
 |---|---|---|---|
+| `explainer` | claude-opus-5-6 | explaining mechanisms and code to the user; the guidance brief for tester and coder; leads the teachers | any project file |
+| `teacher` | sonnet | one part of a topic, started only by the explainer | any project file |
 | `researcher` | opus | primary sources, real-Git observations in a temp folder | project files |
 | `tester` | sonnet | `tests/`: failing tests first, oracle-based | `src/` |
 | `coder` | sonnet | `src/`: the smallest code that passes, plus a "why" for the explain-back | `tests/` |
 | `verifier` | opus | independent PASS/FAIL against the plan and the oracle, tries to break the work | any project file |
 | `code-manager` | haiku | `docs/`, `CLAUDE.md`, `pyproject.toml`, git hygiene, commits only on the user's ask | `src/`, `tests/` |
 
-**Standard flow per mechanism:** researcher → (user predicts and observes) → tester (red) → coder (green) → verifier (PASS) → code-manager (notes) → orchestrator explains to the user and grills.
+**Standard flow per mechanism:** researcher → (user predicts and observes) → explainer (guidance brief) → tester (red) → coder (green) → verifier (PASS) → code-manager (notes) → explainer explains to the user → orchestrator grills.
+The orchestrator passes the explainer's brief to the tester and the coder, and gives the explainer the pending grill questions so it doesn't reveal the answers.
 Only one writer per set of files at a time. The orchestrator owns the plan, the integration and the final report.
 
 ## Current milestone
 
-**M0: Setup**. See `docs/PROGRESS.md` for status and `docs/DECISIONS.md` for every design decision (ADRs).
+**M3: Myers diff and `diff`**. The M2 grill is still owed. The M0 and M1 grills ended early at the user's request. Their revisit items are in `docs/PROGRESS.md`. See `docs/PROGRESS.md` for status and `docs/DECISIONS.md` for every design decision (ADRs).
 
 ## Stack (ADR-001)
 

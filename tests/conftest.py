@@ -24,7 +24,7 @@ def scratch(tmp_path):
     return d
 
 
-def run_git(*args, cwd, input=None, env=None):
+def run_git(*args, cwd, input=None, env=None, check=True):
     """Run real git, isolated from this machine, and return stdout as raw bytes.
 
     Isolation, and why each step exists:
@@ -35,6 +35,7 @@ def run_git(*args, cwd, input=None, env=None):
     - -c core.autocrlf=false / init.defaultBranch=main: explicit, whatever the defaults.
     `cwd` is required so the oracle never runs inside the project repo.
     Raises RuntimeError with git's stderr on a non-zero exit.
+    check=False returns the CompletedProcess instead, to observe how git fails.
     """
     full_env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
     full_env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, **PINNED)
@@ -47,6 +48,8 @@ def run_git(*args, cwd, input=None, env=None):
         capture_output=True,
         check=False,
     )
+    if not check:
+        return result
     if result.returncode != 0:
         raise RuntimeError(
             f"git {' '.join(args)} failed ({result.returncode}): "

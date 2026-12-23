@@ -139,7 +139,7 @@ This replaces brief rule 7 for this project.
 
 **Defined (2026-12-21).** The roles, models and file ownership live in the team table in CLAUDE.md (single source of truth): researcher and verifier on opus, coder and tester on sonnet, code-manager on haiku (changed 2026-12-22 at the user's request).
 
-Haiku does bookkeeping. Sonnet does the code and the checking. Opus does research and tests, where careful reading and pinning down correct behavior matter most. File ownership is split so that two workers never write the same files.
+Haiku does bookkeeping. Sonnet writes the tests and the code. Opus does research and verification, where careful reading and pinning down correct behavior matter most. File ownership is split so that two workers never write the same files.
 
 ## Note: level calibration (kickoff grill Q8)
 
@@ -154,3 +154,105 @@ Skipped as a separate step at the user's request. Depth is calibrated during eac
 **Why.** Identical inputs must give identical hashes on any machine and in CI.
 
 **Trade-off.** Tests never see the user's real git config, so config-dependent behaviour (such as autocrlf) must be tested explicitly.
+
+## ADR-010: Object store choices for M1 (2026-12-22, M1 plan)
+
+**Context.** M1 builds the bottom layer of tgit. Every file, folder and commit is stored under the hash of its own content. Four choices in the M1 plan change how the commands behave. Real Git also refuses to open a `.tgit` folder that lacks `HEAD`, `objects/` and `refs/`. (Removing `HEAD` gave "not a git repository".)
+
+**Decision.**
+1. `write-tree` reads the working folder in M1. Real Git reads the index, and tgit has no index until M2. In M2, `write-tree` switches to the index. The tree format does not change, only where the list of files comes from.
+2. `init` moves from M2 to M1. It makes a minimal `.tgit/` with `HEAD`, `objects/` and `refs/heads/`.
+3. Author and committer name, email and time come from the same variables Git uses: `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_AUTHOR_DATE`, and the `GIT_COMMITTER_*` ones. A missing name or email is an error. A missing date means the current time. Config files come later.
+4. `tgit` rechecks the hash of an object on every read, so an altered object is caught at once. This is our own choice. Whether Git's own `cat-file` does the same is checked in piece 1.
+
+**Left out of M1.** Short hashes. `.gitignore`. `--stdin`. Date formats other than `<seconds> <timezone>`. Repeated `-m`. Git's quoting of non-English file names in `cat-file -p`. Symlinks (these give a clear error).
+
+**Why.**
+- Choice 1 keeps the tree format fixed now, so M2 only changes the source of the file list.
+- Choice 2 is needed because real Git refuses a `.tgit` folder without those files. Without `init`, no oracle check can run.
+- Choice 3 gives both tools the same inputs, so the hashes can be compared.
+- Choice 4 makes damage visible at the moment of reading.
+
+**Trade-off.**
+- `write-tree` reads the working folder now. Its file source changes in M2, so some M1 behaviour changes then.
+- Every read rehashes the object. That costs one extra SHA-1 per read. We accept it to catch damage at once.
+- Identity comes from `GIT_*` variables, so tgit has no config of its own yet. Until config files arrive, the user sets these variables by hand.
+
+**Update (2026-12-22, after verification).** For names, emails, dates and messages, tgit gives exactly Git's hash or refuses with `fatal:`. It never silently differs. It trims names and emails the way Git does. It refuses dates that Git would rewrite, offsets beyond 14 hours, and more than one `-m`. Git's `cat-file` was observed to print a swapped object without complaint (only `fsck` notices), so choice 4 makes tgit stricter than Git.
+
+## ADR-011: Explainer agent, the lead teacher (2026-12-22, user instruction after the M1 build)
+
+**Context.** The user wants a mechanism explained properly before being grilled on it. The same understanding should also guide the tests and the code.
+
+**Decision.**
+- A new `explainer` agent, pinned to Opus 5.6 (`claude-opus-5-6`), has two jobs. It explains mechanisms and code to the user. It also writes the guidance brief that the tester and the coder work from.
+- It can start up to four `teacher` subagents (sonnet, read-only) when a topic has independent parts. It merges their work into one explanation.
+- The orchestrator passes the brief on, and still owns the plan and the grills.
+- The approved plan, the ADRs and the tests win over the explainer's brief.
+
+**Why.** One agent that understands the mechanism well keeps the tests, the code and the explanation consistent.
+
+**Trade-offs.**
+- It adds a step and more tokens to every mechanism, and more again when it starts teachers.
+- An explanation just before a grill can give answers away. So the orchestrator lists the pending questions, and the explainer must not reveal them.
+- The pinned model does not move to newer versions by itself.
+
+## ADR-012: Index, refs and checkout choices for M2 (2026-12-22, M2 plan)
+
+**Context.** M2 adds the staging area (index), refs, `commit`, `log`, `branch`, `status` and `checkout` to tgit. Several choices change how those commands behave. The M2 proof is the same commit hashes as real Git for the same inputs and timestamps.
+
+**Decision.**
+1. `status` always compares content by hashing the file. The sizes and timestamps stored in the index are never trusted: Git itself can store size 0 for a non-empty file. This is slower than Git but never wrong. In one case it reports more than Git: an edit that keeps the same size and has its old timestamp restored, which Git misses. The stat fields are still written in Git's layout.
+2. Identity still comes only from the `GIT_*` variables. No config files yet.
+3. For every message, name and path, tgit gives exactly Git's result or refuses with `fatal:`. It never silently differs (the M1 rule). One accepted exception: `.gitignore` and `.gitattributes` have no effect yet, so `add .` stores every file, byte for byte. Refusing them would make most real projects unusable. `log` has two small exceptions: a `.mailmap` file has no effect, and tab alignment can differ after a few rare characters.
+4. `log --graph` and `branch -d` wait for M4. `--graph` needs merges, and `branch -d` needs the "already merged" check.
+5. `write-tree` changes only its source: it reads the index instead of the working folder. The tree format does not change (ADR-010, choice 1).
+6. Checkout safety rule: checkout works out every change first. If uncommitted work or an untracked file would be lost, it refuses before touching anything. A file that already holds the target's content is accepted, where Git refuses. That is safe, because the content is already stored, and it means an interrupted switch is finished by simply running it again. From its first change until HEAD is written, a switch leaves the marker `.tgit/SWITCHING`, which holds the target. While it exists, `add`, `commit`, `update-ref` and any other switch are refused, so a half-switched folder can't be committed to the wrong branch.
+
+**Left out of M2.** `.gitignore`, `rm`, `reset`, `restore`, config files, index versions 3 and 4, conflict stages (M4), rename detection, `add -p`, reflog, tags, `--graph`, symlinks and exec bits. If tgit meets one of these in a repo (for example index v4 or a conflicted entry), it says so with `fatal:`.
+
+**Why.**
+- Choice 1: a stored timestamp is not proof that a file is unchanged, so the content is checked.
+- Choice 2 keeps the same inputs as ADR-010, choice 3, so hashes stay comparable with real Git.
+- Choice 3 keeps the oracle comparisons meaningful. A silent difference would hide bugs.
+- Choice 4 keeps M2 small. The merge-related commands wait until merges exist.
+- Choice 5 keeps the tree format fixed, so M2 only changes the source of the file list.
+- Choice 6 stops checkout from destroying work.
+
+**Trade-off.**
+- Hashing on every `status` is slower than Git, which trusts stat data. Acceptable at our scale.
+- Identity from `GIT_*` variables only means the user sets them by hand until config files arrive.
+- Leaving out `reset` and `restore` means some common Git workflows are not possible in M2.
+
+## ADR-013: Diff choices for M3 (2026-12-22, M3 plan)
+
+*Decided while the user was away, at their request to finish M3 alone. To review at the M3 grill.*
+
+**Context.** M3 adds a line diff (Myers' algorithm) and the `tgit diff` command. Git's own default diff sometimes takes shortcuts that give longer scripts, and its rename detection and line counts also differ from a plain line diff. The M3 proof is an edit script of the same length as `git diff --no-indent-heuristic`, with hunk boundaries allowed to differ.
+
+**Decision.**
+1. **Algorithm.** Myers' basic greedy algorithm, not the linear-space version. It keeps only the used part of its work table at each step. Before the search, common lines at the start and end are removed, and lines that appear on one side only are set aside. Ordinary files take a fraction of a second: 10,000 lines with 100 edits about 0.01 s.
+2. **The shortest script, up to 4,000 edits.** The length check uses `git diff --minimal`, because Git's default sometimes gives a longer script (for example 12 lines where 10 is possible). Above 4,000 edits the search is done in parts: it stops at the best point found and starts again from there. The result is always right. It was within 0.1% of the shortest for files sorted another way, but it can be many times longer when a block of more than 4,000 lines has moved. Git's default has a similar weakness.
+3. **Sliding.** Each run of changes moves as far up as it can, then as far down. This never changes the length. It makes the output match Git's on about 97 to 99% of ordinary edits, instead of about 65% without it. Git's last step is not copied, so a few outputs still differ.
+4. **No rename detection.** A rename shows as a deleted file and a new file, in `diff` and under `commit`.
+5. **Line counts under `commit`.** They come from our shortest script. On some big or repetitive files, Git counts more lines.
+6. **`diff` only reads.** It takes no lock, writes nothing, stores no blob, and works during an unfinished switch.
+7. **Slow cases.** Without the limit in choice 2, a 20,000-row file sorted another way needed more than 100 s and 1.3 GB. With it, about 22 s and 90 MB. `commit` compares files too, so it prints its first line before it starts on the summary.
+8. **Failed summary after a commit.** A commit is never reported as failed because its summary can't be shown. The commit is already done, so tgit prints the first line, then a `warning:` on stderr, and exits 0.
+
+**Why.**
+- Choice 1: the basic algorithm is simpler to read and test, and it is fast enough at our scale. The linear-space version needs a second search and a stack.
+- Choice 2: the default is not a safe length check. The `--minimal` option is. Time and memory grow with the square of the number of edits, so some limit is needed.
+- Choice 3: most ordinary edits then give the same output as Git, so the byte-for-byte tests stay meaningful. The length does not change.
+- Choice 4: rename detection is a separate, large feature.
+- Choice 6: a read-only command should never change the repo or block a writer.
+- Choice 8: the commit exists once the branch has moved, so reporting a failure would be false.
+
+**Trade-off.**
+- Minimal scripts can differ from Git's default output, in which lines are kept and in some hunk boundaries. Every difference is recorded here, and `git apply` must still turn the old file into the new one.
+- A large file in a completely new order is still slow, at about half a second per 1,000 edits.
+- Renames show as delete plus add, and the line counts can differ from Git's on some files.
+
+**Known small differences.** Git treats a file above 512 MiB as binary; tgit only looks for a NUL byte. If a tracked file is replaced by a folder that is itself a repository, Git also shows that repository as a new entry; `diff` and `status` show only that the file is gone.
+
+**Left out of M3.** Colour, pager, path arguments, `git diff <one commit>`, `--stat`, word diff, `-w`, `-U<n>`, rename detection, patience and histogram diff, `.gitattributes`, combined diffs, and `apply`. An unknown option is a usage error. `diff` with one commit is `fatal:` with a hint.

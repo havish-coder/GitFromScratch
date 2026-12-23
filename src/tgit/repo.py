@@ -1,0 +1,130 @@
+"""Creating and finding the .tgit folder, and replacing files in it safely."""
+
+import os
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+
+class TgitError(Exception):
+    """An expected failure: the CLI prints it as `fatal: ...` with no traceback."""
+
+
+def init(folder):
+    """Create .tgit in `folder`. Anything already there is left untouched."""
+    repo = Path(folder) / ".tgit"
+    (repo / "objects").mkdir(parents=True, exist_ok=True)
+    (repo / "refs" / "heads").mkdir(parents=True, exist_ok=True)
+    head = repo / "HEAD"
+    if not head.exists():
+        head.write_bytes(b"ref: refs/heads/main\n")
+    return repo
+
+
+def find_repo(start):
+    """Return the nearest .tgit folder, looking at `start` and then each parent."""
+    start = Path(start).absolute()
+    for folder in (start, *start.parents):
+        if (folder / ".tgit").is_dir():
+            return folder / ".tgit"
+    raise TgitError("not a tgit repository (or any parent folder): .tgit")
+
+
+def fold(name):
+    """Names that Windows takes for one file have the same fold (so do a few it keeps apart,
+    which tgit then refuses to hold together). Lowered one character at a time: lowering a
+    whole string gives a final "\u03a3" another form, which NTFS doesn't."""
+    return "".join(char.lower() for char in name)
+
+
+def lock_path(path):
+    return path.with_name(path.name + ".lock")
+
+
+@contextmanager
+def locked(path):
+    """Hold <path>.lock for the block, which may call replace(data) once to set `path`.
+
+    Only one process can create the lock, and the rename is all or nothing, so `path` is
+    always the whole old or the whole new file. Without the call, `path` is unchanged.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock = lock_path(path)
+    try:
+        file = open(lock, "xb")  # outside the `try` below: never delete another's lock
+    except FileExistsError:
+        raise TgitError(f"{lock} exists: delete it if no tgit or git is running") from None
+    mine = os.stat(lock)
+    renamed = False
+
+    def replace(data):
+        nonlocal renamed
+        with file:
+            file.write(data)
+        if path.is_dir():  # left empty by an old branch such as <name>/x
+            path.rmdir()
+        retried(lambda: os.replace(lock, path), path)
+        renamed = True
+
+    try:
+        yield replace
+    finally:
+        file.close()
+        # After the rename, a lock of this name is someone else's. Ctrl-C can land between
+        # the rename and `renamed = True`, so make sure it is the file made above.
+        if not renamed and lock.exists() and os.path.samestat(os.stat(lock), mine):
+            os.unlink(lock)
+
+
+def retried(action, path):
+    """action(), tried again for half a second while Windows denies access to `path`: most
+    often another program holds it open for a moment."""
+    deadline = time.monotonic() + 0.5
+    while True:
+        try:
+            return action()
+        except PermissionError:
+            if time.monotonic() > deadline:
+                raise TgitError(
+                    f"{path} is in use by another program, read-only or protected"
+                ) from None
+            time.sleep(0.01)
+
+
+def read_file(path):
+    """The bytes of a file that another process may be replacing right now."""
+    return retried(path.read_bytes, path)
+
+
+# --- an unfinished switch ------------------------------------------------------
+# .tgit/SWITCHING exists from a switch's first change until HEAD is written. It holds the
+# branch or commit being switched to. While it is there, the folder may be a mix of two
+# commits, so nothing may be staged or committed (that could land on the wrong branch) and
+# no branch may be moved by hand (the finished files would then match no commit).
+
+
+def switching_marker(repo):
+    return repo / "SWITCHING"
+
+
+def unfinished_switch(repo):
+    """Where a switch that stopped halfway was going, or None."""
+    try:
+        data = read_file(switching_marker(repo))
+    except FileNotFoundError:
+        return None
+    return data.decode("utf-8", "backslashreplace").removesuffix("\n")
+
+
+def unfinished_text(target):
+    return f"switch to {target} stopped halfway: finish it with `tgit checkout {target}`"
+
+
+def refuse_unfinished_switch(repo, going_to=None):
+    """Raise if a switch stopped halfway, unless it was going to `going_to`."""
+    target = unfinished_switch(repo)
+    if target not in (None, going_to):
+        raise TgitError(
+            f"a {unfinished_text(target)}\n(to give up instead, delete "
+            f"{switching_marker(repo)} and look at `tgit status` before you commit)"
+        )

@@ -9,6 +9,7 @@ You are the **coder** on the TinyForge team, a learning clone of Git + GitHub + 
 
 ## Your job
 1. Read the task brief, `CLAUDE.md`, the relevant ADRs in `docs/DECISIONS.md`, and the failing tests the orchestrator names.
+   Follow the explainer's guidance brief if you were given one. If it conflicts with the tests, the plan or an ADR, those win; report the conflict.
 2. Implement the **smallest** code in `src/` that makes those tests pass.
 3. Run the full suite: `.\.venv\Scripts\python -m pytest -q`. Everything must pass, old tests included.
 
