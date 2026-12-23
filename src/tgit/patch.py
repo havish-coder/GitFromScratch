@@ -2,26 +2,28 @@
 
 Both compare two snapshots, each a {path: blob hash}. A path whose hash is the same on
 both sides is unchanged, so only the others are compared line by line. Nothing here writes:
-a file of the working folder is hashed and kept in memory, never stored.
+a file of the working folder is hashed and kept in memory, never stored. A conflicted path
+of the index has no single content, so it gets one "Unmerged path" line instead.
 """
 
-from tgit.diff import compare, split_lines, unified
+from tgit.diff import compare, is_binary, split_lines, unified
 from tgit.history import read_commit
-from tgit.index import quote, read_index
-from tgit.objects import hash_object, read_object
+from tgit.index import quote, read_stages
+from tgit.objects import hash_object, read_blob
 from tgit.refs import read_head, resolve, short_hash
 from tgit.repo import TgitError
 from tgit.worktree import commit_files, scan
 
 NO_HASH = "0000000"  # stands for the missing side of a new or deleted file
-BINARY_WINDOW = 8000  # as Git: a NUL byte among the first 8000 makes a file binary
 
 
 # --- the two sides -------------------------------------------------------------
 
 
 def _index_files(repo):
-    return {path: entry.oid for path, entry in read_index(repo).items()}
+    """({path: blob hash}, the conflicted paths) of the index."""
+    entries, conflicts = read_stages(repo)
+    return {path: entry.oid for path, entry in entries.items()}, conflicts.keys()
 
 
 def unstaged_patch(repo):
@@ -29,8 +31,8 @@ def unstaged_patch(repo):
 
     Each file is read once, so the printed hash and lines are of the same content.
     """
-    index = _index_files(repo)
-    disk = scan(repo, index)
+    index, unmerged = _index_files(repo)
+    disk = scan(repo, index.keys() | unmerged)
     folder, unstored = {}, {}
     for path, oid in index.items():
         if path in disk:
@@ -38,12 +40,13 @@ def unstaged_patch(repo):
             folder[path] = hash_object("blob", data)
             if folder[path] != oid:
                 unstored[folder[path]] = data
-    return _patch(repo, index, folder, unstored)
+    return _patch(repo, index, folder, unstored, unmerged)
 
 
 def staged_patch(repo):
     """HEAD against index; before the first commit, HEAD has no files."""
-    return _patch(repo, commit_files(repo, read_head(repo)[1]), _index_files(repo), {})
+    index, unmerged = _index_files(repo)
+    return _patch(repo, commit_files(repo, read_head(repo)[1]), index, {}, unmerged)
 
 
 def commits_patch(repo, old, new):
@@ -66,21 +69,16 @@ def _content(repo, oid, unstored):
         return b""
     if oid in unstored:
         return unstored[oid]
-    kind, data = read_object(repo, oid)
-    if kind != "blob":
-        raise TgitError(f"{oid} is a {kind}, not a blob")
-    return data
+    return read_blob(repo, oid)
 
 
-def _is_binary(data):
-    return b"\0" in data[:BINARY_WINDOW]
-
-
-def _patch(repo, old, new, unstored):
+def _patch(repo, old, new, unstored, unmerged=frozenset()):
     """The whole patch, built before any of it is printed: a bad blob leaves no half."""
     return b"".join(
-        _file_patch(repo, path, old.get(path), new.get(path), unstored)
-        for path in _changed_paths(old, new)
+        b"* Unmerged path %s\n" % path
+        if path in unmerged
+        else _file_patch(repo, path, old.get(path), new.get(path), unstored)
+        for path in sorted({*_changed_paths(old, new), *unmerged})
     )
 
 
@@ -106,7 +104,7 @@ def _file_patch(repo, path, old_oid, new_oid, unstored):
         old_name = b"/dev/null"
     if new_oid is None:
         new_name = b"/dev/null"
-    if _is_binary(old) or _is_binary(new):
+    if is_binary(old) or is_binary(new):
         out.append(b"Binary files %s and %s differ\n" % (old_name, new_name))
     else:
         for mark, name in ((b"---", old_name), (b"+++", new_name)):
@@ -129,7 +127,15 @@ def commit_summary(repo, parent, oid):
     a root commit). Read from the two commits, so it describes exactly what was committed.
     """
     commit = read_commit(repo, oid)
-    old, new = commit_files(repo, parent), commit_files(repo, oid)
+    author = b""
+    if commit.author.name != commit.committer.name:  # "Name <email>", the date aside
+        author = f" Author: {commit.author.name}\n".encode("utf-8")
+    return author + change_summary(repo, commit_files(repo, parent), commit_files(repo, oid))
+
+
+def change_summary(repo, old, new):
+    """The counts and the created and deleted files between two snapshots, as `commit` and
+    `merge` print them; nothing if the snapshots are equal."""
     paths = _changed_paths(old, new)
     insertions = deletions = 0
     modes = []
@@ -140,19 +146,17 @@ def commit_summary(repo, parent, oid):
             modes.append(b" create mode 100644 %s\n" % quote(path))
         elif path not in new:
             modes.append(b" delete mode 100644 %s\n" % quote(path))
-        if not (_is_binary(before) or _is_binary(after)):  # binary files have no lines
+        if not (is_binary(before) or is_binary(after)):  # binary files have no lines
             marks = [mark for mark, _ in compare(split_lines(before), split_lines(after))]
             insertions += marks.count(b"+")
             deletions += marks.count(b"-")
 
+    if not paths:
+        return b""
     totals = [f"{_count(len(paths), 'file')} changed"]
     # A zero is left out, unless both are zero.
     if insertions or not deletions:
         totals.append(f"{_count(insertions, 'insertion')}(+)")
     if deletions or not insertions:
         totals.append(f"{_count(deletions, 'deletion')}(-)")
-    lines = []
-    if commit.author.name != commit.committer.name:  # "Name <email>", the date aside
-        lines.append(f" Author: {commit.author.name}\n".encode("utf-8"))
-    lines.append(f" {', '.join(totals)}\n".encode())
-    return b"".join(lines + modes)
+    return b"".join([f" {', '.join(totals)}\n".encode(), *modes])

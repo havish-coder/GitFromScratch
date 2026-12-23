@@ -83,7 +83,7 @@ before sliding      after sliding
  save()             +save()
 ```
 
-A run of changed lines may move down one line when its first line equals the line just below it: the text stays the same. So `+save()` can move and `+import os` can't. Moving up is the mirror image. tgit moves each run fully up, then fully down. Git shows the right-hand one too.
+A run of changed lines may move down one line when its first line equals the line just below it: the text stays the same. So `+save()` can move and `+import os` can't. Moving up is the mirror image. tgit moves each run fully up, then fully down, and then back up to the last place where it lies beside a change in the other file, if there is one. Git does the same and shows the right-hand one too.
 
 **From script to output:**
 
@@ -118,7 +118,7 @@ Up to 3 unchanged lines (**context**) are shown on each side of a change. If two
 
 ## Gotchas
 - **The shortest, up to 4,000 edits.** Git's default takes shortcuts much earlier, so its script and its counts under `commit` can be larger. Above 4,000 edits we search in parts: take the best path so far, then start again from there. The result is still right and often nearly the shortest. It can be much longer if a block of more than 4,000 lines has moved.
-- **Ties.** We left out Git's last sliding step: much more code for few better matches. So a few diffs differ, equally short.
+- **Ties.** Two scripts can be equally short, and Git may pick the other one. So a few diffs differ. (The last sliding step, back up beside a change in the other file, came with M4: the same diff decides where merges conflict.)
 - **No renames.** tgit shows a deleted and a new file; Git says `rename from` / `rename to`. Finding renames is a separate, large feature.
 - **One commit** (`tgit diff A`) is refused, to keep M3 small. Git compares it with the folder.
 - **Slow:** a big file in a completely new order. 20,000 rows sorted another way took 22 s; 10,000 lines with 100 changed, 0.02 s. Why: twice the edits means four times the work, d × d.

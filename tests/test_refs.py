@@ -14,6 +14,7 @@ import shutil
 import pytest
 
 from conftest import PINNED, run_git
+from tgit import refs
 from tgit.cli import main
 from tgit.repo import init
 
@@ -457,3 +458,62 @@ def test_branch_refuses_a_name_that_is_not_valid_unicode(repo, tgit):
     before = sorted((repo.dir / "refs").rglob("*"))
     assert_refused(tgit, repo, "branch", "a\udcff")
     assert sorted((repo.dir / "refs").rglob("*")) == before
+
+
+# --- beside another process ---------------------------------------------------
+
+
+@pytest.mark.parametrize("gone", ["file", "folder"])
+def test_a_branch_deleted_during_the_listing_is_left_out(gone, repo, tgit, monkeypatch):
+    repo.ref("feat/x", repo.first)
+    folder = repo.dir / "refs" / "heads" / "feat"
+    real_scandir, real_read = os.scandir, refs.read_file
+
+    def scandir(path):
+        if gone == "folder" and os.path.basename(path) == "feat" and folder.exists():
+            (folder / "x").unlink()
+            folder.rmdir()
+        return real_scandir(path)
+
+    def read_file(path):
+        if gone == "file" and path.name == "x" and path.exists():
+            path.unlink()
+        return real_read(path)
+
+    monkeypatch.setattr(refs, "read_file", read_file)
+    monkeypatch.setattr(os, "scandir", scandir)
+    assert ok(tgit(repo.root, "branch")) == b"* main\n  other\n"
+
+
+def test_a_missing_refs_folder_is_fatal(repo, tgit):
+    shutil.rmtree(repo.dir / "refs" / "heads")
+    code, out, err = tgit(repo.root, "branch")
+    assert (code, out) == (128, b"") and err.startswith(b"fatal: "), err
+
+
+def block_lock(monkeypatch, times):
+    """Creating a lock fails `times` times, as Windows does while an old one is going away."""
+    blocked = []
+    real = io.open
+
+    def fake(file, mode="r", *args, **kwargs):
+        if "x" in mode and str(file).endswith(".lock") and len(blocked) < times:
+            blocked.append(file)
+            raise PermissionError(13, "Permission denied", str(file))
+        return real(file, mode, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", fake)
+    return blocked
+
+
+def test_a_lock_that_is_just_being_deleted_is_tried_again(repo, tgit, monkeypatch):
+    blocked = block_lock(monkeypatch, 3)
+    ok(tgit(repo.root, "branch", "new"))
+    assert len(blocked) == 3
+
+
+def test_a_lock_that_can_never_be_made_is_fatal(repo, tgit, monkeypatch):
+    blocked = block_lock(monkeypatch, 10**9)
+    code, _, err = tgit(repo.root, "branch", "new")
+    assert code == 128 and b"in use by another program" in err, err
+    assert len(blocked) > 1

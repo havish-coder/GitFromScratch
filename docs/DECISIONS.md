@@ -233,7 +233,7 @@ Skipped as a separate step at the user's request. Depth is calibrated during eac
 **Decision.**
 1. **Algorithm.** Myers' basic greedy algorithm, not the linear-space version. It keeps only the used part of its work table at each step. Before the search, common lines at the start and end are removed, and lines that appear on one side only are set aside. Ordinary files take a fraction of a second: 10,000 lines with 100 edits about 0.01 s.
 2. **The shortest script, up to 4,000 edits.** The length check uses `git diff --minimal`, because Git's default sometimes gives a longer script (for example 12 lines where 10 is possible). Above 4,000 edits the search is done in parts: it stops at the best point found and starts again from there. The result is always right. It was within 0.1% of the shortest for files sorted another way, but it can be many times longer when a block of more than 4,000 lines has moved. Git's default has a similar weakness.
-3. **Sliding.** Each run of changes moves as far up as it can, then as far down. This never changes the length. It makes the output match Git's on about 97 to 99% of ordinary edits, instead of about 65% without it. Git's last step is not copied, so a few outputs still differ.
+3. **Sliding.** Each run of changes moves as far up as it can, then as far down. This never changes the length. It makes the output match Git's on about 97 to 99% of ordinary edits, instead of about 65% without it. Git's last step was left out at first, so a few outputs differed. *Changed in M4 (ADR-014, choice 2).*
 4. **No rename detection.** A rename shows as a deleted file and a new file, in `diff` and under `commit`.
 5. **Line counts under `commit`.** They come from our shortest script. On some big or repetitive files, Git counts more lines.
 6. **`diff` only reads.** It takes no lock, writes nothing, stores no blob, and works during an unfinished switch.
@@ -256,3 +256,40 @@ Skipped as a separate step at the user's request. Depth is calibrated during eac
 **Known small differences.** Git treats a file above 512 MiB as binary; tgit only looks for a NUL byte. If a tracked file is replaced by a folder that is itself a repository, Git also shows that repository as a new entry; `diff` and `status` show only that the file is gone.
 
 **Left out of M3.** Colour, pager, path arguments, `git diff <one commit>`, `--stat`, word diff, `-w`, `-U<n>`, rename detection, patience and histogram diff, `.gitattributes`, combined diffs, and `apply`. An unknown option is a usage error. `diff` with one commit is `fatal:` with a hint.
+
+## ADR-014: Merge choices for M4 (2026-12-23, M4 plan)
+
+**Context.** M4 joins branches: merge base, fast-forward, three-way merge, conflicts, `merge --abort`, `reset`, `branch -d` and `log --graph`. The proof is that clean merges and conflicts come out as in real Git. The user approved choices 3 to 7 with the plan. The others came up while building and were reported to the user.
+
+**Decision.**
+1. **tgit merges like `git merge -X diff-algorithm=myers`.** A plain `git merge` uses another diff, called histogram. On ordinary files they agree. On files made almost only of repeated lines they can differ: in 33 of 1,500 tiny files, one merged cleanly where the other found a conflict. The tests set Git to Myers.
+2. **The diff got Git's last sliding step** (changes choice 3 of ADR-013). A merge takes its decisions from two diffs, so where a change is placed can decide between clean and conflict.
+3. **More than one merge base:** refused, nothing changed. Git first merges the bases with each other. `merge-base --all` shows them.
+4. **Renames are not followed.** If one side renames a file and the other edits it, tgit reports a conflict where Git merges.
+5. **A file on one side and a folder of the same name on the other:** refused before anything changes. Git invents a name such as `p~HEAD`.
+6. **`diff` during a conflict** prints `* Unmerged path <path>`, not Git's two-column diff.
+7. **`reset`** (`--soft`, `--mixed`, `--hard`) is part of M4. **`log --graph`** draws exactly what Git draws for commits with up to two parents, and refuses more.
+8. **Never lose work.**
+   - `merge` refuses if an edited or untracked file is in the way, unless it already holds the result. A real merge also refuses if anything is staged. A fast-forward allows unrelated staged changes, as Git does.
+   - `merge --abort` puts back only what the merge touched and keeps other staged work, which Git drops. Fixes in conflicted files are dropped, even after `add`. An edit to a file that had merged cleanly makes it refuse. It also refuses if Git started the merge and other files are staged: Git follows renames, so tgit can't tell the merge's changes from yours.
+   - `reset --hard` refuses if an untracked file is in the way. Git overwrites it.
+   - Whatever `--abort` and `reset --hard` throw away is first stored as a blob.
+   - `add` below a conflicted path (the file became a folder) refuses. Only adding the path itself resolves it.
+9. **During a merge, `switch` and `checkout` are refused in every form.** With Git's `checkout`, the merge can be forgotten without a word.
+10. **An interrupted `merge`, `--abort` or `reset`** leaves the marker `.tgit/SWITCHING`, as `switch` does. It names the command that finishes the job. The marker doesn't hold a `-m` text, so repeat `-m` when you finish such a merge, or it gets the default message. If the branch had already moved, the second run only says `Already up to date.`
+11. **A leftover `MERGE_HEAD`.** `commit` moves the branch first and then removes the merge files. If it is stopped in between, `MERGE_HEAD` names a commit that is already a parent of HEAD. tgit then treats the merge as over, and whatever moves HEAD or its branch removes the leftover first. Otherwise a later commit would get a wrong second parent. If Git wrote an annotated tag there, tgit uses the tag's commit, as Git does. Anything that isn't a commit is `fatal:`.
+12. **Smaller differences.** `Merge made.` instead of naming a strategy, and no diffstat. `ORIG_HEAD`, `AUTO_MERGE` and `MERGE_MODE` are not written. An empty `-m` is refused before anything changes, where Git leaves the merge open. A failed `branch -d` is `fatal:` with 128 (Git: `error:`, 1). `merge-base` and `merge` read the whole history, so they refuse if any old commit is damaged; Git may not notice it. If several merge bases have the same date, plain `merge-base` may name another one than Git. An untidy `-m` is cleaned in `MERGE_MSG` at once, not at the commit; the commits are equal. In one of the random comparisons Git printed an extra `CONFLICT (file/directory)` line; the index and files were equal.
+
+13. **Two tgit commands at once.** Locks protect the history: the second command that wants to write is refused. While a merge or switch is running, though, another command can print a misleading error. `status` may trip over a file that is just being replaced, and `add` or `commit` may say that the merge "stopped halfway". Run it again when the first one is done.
+
+**Why.**
+- Choice 1: Myers is the diff we built and understand, and it can be checked exactly against Git with one option.
+- Choice 3: merging the bases first is a large addition for a rare case.
+- Choice 8: a tool that joins people's work must not lose any of it.
+
+**Trade-off.**
+- A few files with many repeated lines can conflict in tgit and merge in Git, or the other way round.
+- Two branches that merged each other's older commits can't be merged with tgit.
+- A very large file that was almost completely rewritten merges slowly: with about 12,000 changed lines it took more than 100 s. This comes from choice 2 of ADR-013.
+
+**Left out of M4.** Rebase, cherry-pick, squash (M9), `-X ours/theirs`, merging several branches at once, `branch -D`, merging unrelated histories, `merge --continue` and `--no-commit`.

@@ -9,7 +9,7 @@ Status: ⬜ not started · 🔨 in progress · ✅ done (grill passed)
 | M1 | Object store: init, blob/tree/commit, hash-object, cat-file, write-tree, commit-tree | 🔨 built and verified against real Git (171 tests pass, 1 skipped); grill only partly done, scorecard in Revisit |
 | M2 | Index, add, commit, refs, HEAD, log, branch, checkout, status | 🔨 built and verified against real Git (482 tests pass, 1 skipped, 4 need the missing `tgit.exe`); explain-back and M2 grill pending |
 | M3 | Myers diff + `diff` | 🔨 built and verified against real Git (634 tests pass, 1 skipped, 4 need the missing `tgit.exe`); explain-back and M3 grill pending |
-| M4 | Merge base, fast-forward, three-way merge, conflicts | ⬜ |
+| M4 | Merge base, fast-forward, three-way merge, conflicts | 🔨 built and verified against real Git (1,482 tests pass, 1 skipped, 4 need the missing `tgit.exe`); M4 grill pending |
 | — | **Before M5:** check that the Docker daemon is running (PostgreSQL needs it) | ⬜ |
 | M5 | Forge server (FastAPI + PostgreSQL) + clone/fetch/push, loose-object protocol | ⬜ |
 | M5b | Packfiles and delta compression (moved into v1 by ADR-004) | ⬜ |
@@ -32,16 +32,16 @@ Status: ⬜ not started · 🔨 in progress · ✅ done (grill passed)
 - M1 was built straight through at the user's request, so the predictions for blobs, trees and commits were skipped. The M1 grill ended early, so cover the rest in a later grill.
 - M2 predictions were skipped, as the user asked to build straight away.
 - M5: a cloned repo can hold a tiny tree that expands to billions of paths. Set a limit before `clone` checks out anything. Also, `st_birthtime_ns` (used by `add`) is missing on Linux, which matters for the M7 runners.
-- `log --graph`, `branch -d` and `reset` are to be placed when M4 is planned (moved out of M2). `--graph` needs merges. `branch -d` needs the "already merged" check.
-- **Environment, 2026-12-22 14:24:** 4 tests fail since then because `.venv\Scripts\tgit.exe` disappeared. Quick Heal antivirus is suspected, not confirmed. `python -m tgit` works. Waiting for the user to check the quarantine before reinstalling.
+- **Environment, 2026-12-22 14:24:** 4 tests fail since then because `.venv\Scripts\tgit.exe` disappeared. Confirmed on 2026-12-23: Quick Heal's report of 2026-12-22 14:24:51 lists it as quarantined. The antivirus flags some PowerShell sessions and takes files they touched, small test files included. `python -m tgit` works. Restoring the file, or excluding the project folder, is the user's decision. Agents use Bash, not PowerShell.
   - Failing tests: `test_installed_tgit_ends_lines_with_lf_only`, `test_installed_tgit_prints_blob_bytes_unchanged`, `test_tgit_version_runs`, `test_tgit_without_arguments_prints_usage_and_exits_1`.
 
-- M4: a merge needs its own marker for an unfinished merge (Git's `MERGE_HEAD`), like `.tgit/SWITCHING` from M2. An empty folder `refs/heads/a/b/` blocks `branch a`; fix it with `branch -d`.
-- M4: Ctrl-C in the instant after `commit` moves the branch, before its first line is printed, still says only "interrupted". Nothing is lost; look at it when `merge` is built.
-- M3 grill: ask whether two changes that share a diff hunk will also conflict in a merge.
+- Known small leftovers of M4, none of which loses work:
+  - Ctrl-C in the instant after `commit` moves the branch still says only "interrupted".
+  - A stop at a bad moment can leave `.tgit/tmp_*` files (look inside before deleting one: it can be a version of your file that tgit set aside) or a `.lock` file (the error message says what to do).
+  - `switch -c` stopped after making the branch says "already exists" when repeated; use plain `switch`.
 - M5: `fetch` must not move branches while `.tgit/SWITCHING` exists. `update-ref` already refuses.
-- M2 notes are 04 to 06, M3's is 07. Their "Open questions" are filled in after the M2 and M3 grills.
-- M3 was planned and built while the user was away, at their request, so predictions were skipped. The M2 and M3 grills are owed.
+- M2 notes are 04 to 06, M3's is 07, M4's are 08 and 09. Their "Open questions" are filled in after the grills.
+- M3 was planned and built while the user was away, at their request, so predictions were skipped. The M2, M3 and M4 grills are owed.
 
 ## Revisit (shaky topics from grills)
 

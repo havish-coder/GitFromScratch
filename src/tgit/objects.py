@@ -78,6 +78,14 @@ def read_object(repo, oid):
     return header[1].decode(), data
 
 
+def read_blob(repo, oid):
+    """The bytes of blob `oid`: TgitError if the object is something else."""
+    kind, data = read_object(repo, oid)
+    if kind != "blob":
+        raise TgitError(f"{oid} is a {kind}, not a blob")
+    return data
+
+
 def require(repo, oid, expected):
     """Raise unless `oid` is a stored object of type `expected`."""
     kind, _ = read_object(repo, oid)

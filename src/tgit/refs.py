@@ -7,11 +7,19 @@ a hash itself ("detached"). Invariant: a ref only ever names a commit already st
 import ntpath
 import os
 import re
+import time
 from contextlib import contextmanager
 from pathlib import Path
 
 from tgit.objects import require
-from tgit.repo import TgitError, fold, locked, read_file, refuse_unfinished_switch
+from tgit.repo import (
+    TgitError,
+    fold,
+    locked,
+    read_file,
+    refuse_unfinished_switch,
+    retried,
+)
 
 HEADS = "refs/heads/"
 FULL_HASH = "[0-9a-f]{40}"
@@ -63,9 +71,22 @@ def _refuse_packed_refs(repo):
 
 
 def branches(repo):
-    """{name: commit hash} for every branch, in byte order of the names."""
+    """{name: commit hash} for every branch, in byte order of the names.
+
+    If something disappears during the listing, all of it is read again: a branch may only
+    be reported missing if a whole listing didn't have it.
+    """
     _refuse_packed_refs(repo)
     heads = repo / "refs" / "heads"
+    for _ in range(50):
+        try:
+            return retried(lambda: _list_branches(heads), heads)
+        except FileNotFoundError:
+            time.sleep(0.01)
+    return _list_branches(heads)
+
+
+def _list_branches(heads):
     found = {}
     for folder, _, files in os.walk(heads, onerror=_fail):
         for file in files:
@@ -179,6 +200,42 @@ def set_branch(repo, name, oid, create=False):
         replace(_line(oid))
 
 
+def delete_branch(repo, name, merged):
+    """Delete branch `name` and return its commit, only if HEAD's history holds that commit.
+
+    merged(head, commit) answers that; it is passed in because history.py imports this
+    module. HEAD, its branch and `name` stay locked from the question to the deletion, so
+    the answer can't go stale.
+    """
+    check_branch_name(name)  # before any path is built from it
+    path = _branch_path(repo, name)
+    with locked_tip(repo) as (current, head, _):
+        refuse_unfinished_switch(repo)
+        if name == current:  # before locking it: locked_tip holds that lock already
+            raise TgitError(f"cannot delete branch '{name}': it is checked out")
+        if name not in branches(repo):  # exact spelling: the file system would ignore case
+            raise TgitError(f"branch '{name}' not found")
+        with locked(path):
+            oid = branches(repo).get(name)
+            if oid is None:
+                raise TgitError(f"branch '{name}' not found")
+            if head is None or not merged(head, oid):
+                raise TgitError(f"the branch '{name}' is not fully merged")
+            retried(path.unlink, path)
+    _remove_empty_folders(path.parent, repo / "refs" / "heads")  # the lock file is gone now
+    return oid
+
+
+def _remove_empty_folders(folder, top):
+    """Remove `folder` and its parents below `top`, up to the first that holds something."""
+    while folder != top:
+        try:
+            folder.rmdir()
+        except OSError:  # it holds something, or a program holds it: the branch is gone anyway
+            return
+        folder = folder.parent
+
+
 @contextmanager
 def locked_branch(repo, name):
     """Lock the existing branch `name` and yield its commit, which can't move meanwhile."""
@@ -189,21 +246,35 @@ def locked_branch(repo, name):
         yield oid
 
 
+def _drop_leftover_merge(repo):
+    from tgit.history import drop_leftover_merge  # here, as history.py imports this module
+
+    drop_leftover_merge(repo)
+
+
 @contextmanager
 def locked_tip(repo):
     """Lock HEAD, then its branch, and yield (branch, commit, move).
 
     Neither can change during the block, so `commit` is still the tip when move(new)
-    replaces it.
+    replaces it. move() first removes what a finished merge left behind.
     """
+
+    def moving(replace):
+        def move(new):
+            _drop_leftover_merge(repo)
+            replace(_line(new))
+
+        return move
+
     with locked(repo / "HEAD") as replace_head:
         branch, oid = read_head(repo)
         if branch is None:
-            yield None, oid, lambda new: replace_head(_line(new))
+            yield None, oid, moving(replace_head)
             return
         with locked(_branch_path(repo, branch)) as replace:
             oid = read_head(repo)[1]  # read again, now that the branch can't move
-            yield branch, oid, lambda new: replace(_line(new))
+            yield branch, oid, moving(replace)
 
 
 def update_ref(repo, ref, oid):
@@ -215,6 +286,10 @@ def update_ref(repo, ref, oid):
         with locked_tip(repo) as (_, _, move):
             move(oid)
     elif ref.startswith(HEADS):
-        set_branch(repo, ref[len(HEADS) :], oid)
+        name = ref[len(HEADS) :]
+        with locked(repo / "HEAD"):  # so that `name` can't become HEAD's branch meanwhile
+            if name == read_head(repo)[0]:
+                _drop_leftover_merge(repo)
+            set_branch(repo, name, oid)
     else:
         raise TgitError(f"only HEAD and refs/heads/<name> can be updated, not '{ref}'")

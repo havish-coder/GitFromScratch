@@ -48,10 +48,11 @@ def locked(path):
     Only one process can create the lock, and the rename is all or nothing, so `path` is
     always the whole old or the whole new file. Without the call, `path` is unchanged.
     """
-    path.parent.mkdir(parents=True, exist_ok=True)
     lock = lock_path(path)
-    try:
-        file = open(lock, "xb")  # outside the `try` below: never delete another's lock
+    # Windows denies both for a moment while an older folder or lock is going away.
+    retried(lambda: path.parent.mkdir(parents=True, exist_ok=True), path.parent)
+    try:  # not part of the `try` below: never delete another's lock
+        file = retried(lambda: open(lock, "xb"), lock)
     except FileExistsError:
         raise TgitError(f"{lock} exists: delete it if no tgit or git is running") from None
     mine = os.stat(lock)
@@ -96,11 +97,13 @@ def read_file(path):
     return retried(path.read_bytes, path)
 
 
-# --- an unfinished switch ------------------------------------------------------
-# .tgit/SWITCHING exists from a switch's first change until HEAD is written. It holds the
-# branch or commit being switched to. While it is there, the folder may be a mix of two
-# commits, so nothing may be staged or committed (that could land on the wrong branch) and
-# no branch may be moved by hand (the finished files would then match no commit).
+# --- an unfinished command -----------------------------------------------------
+# .tgit/SWITCHING exists from the first change of a switch, merge, merge --abort or reset
+# until its last step is done. For a switch it holds the branch or commit being switched to
+# (which has no spaces), otherwise the command itself. While it is there, the folder may be
+# a mix of two commits, so nothing may be staged or committed (that could land on the wrong
+# branch) and no branch may be moved by hand (the finished files would then match no
+# commit).
 
 
 def switching_marker(repo):
@@ -108,7 +111,7 @@ def switching_marker(repo):
 
 
 def unfinished_switch(repo):
-    """Where a switch that stopped halfway was going, or None."""
+    """The marker of a command that stopped halfway, or None."""
     try:
         data = read_file(switching_marker(repo))
     except FileNotFoundError:
@@ -116,15 +119,24 @@ def unfinished_switch(repo):
     return data.decode("utf-8", "backslashreplace").removesuffix("\n")
 
 
-def unfinished_text(target):
-    return f"switch to {target} stopped halfway: finish it with `tgit checkout {target}`"
+def unfinished_text(marker):
+    """What stopped halfway, and the exact command that finishes it."""
+    words = marker.split()
+    if words[:1] == ["merge"] and len(words) > 1:
+        what = "merge abort" if words[1] == "--abort" else f"merge of {words[-1]}"
+    elif words[:1] == ["reset"] and len(words) > 1:
+        what = f"reset to {words[-1]}"
+    else:
+        return f"switch to {marker} stopped halfway: finish it with `tgit checkout {marker}`"
+    return f"{what} stopped halfway: finish it with `tgit {marker}`"
 
 
 def refuse_unfinished_switch(repo, going_to=None):
-    """Raise if a switch stopped halfway, unless it was going to `going_to`."""
+    """Raise if a command stopped halfway, unless its marker is `going_to`."""
     target = unfinished_switch(repo)
     if target not in (None, going_to):
         raise TgitError(
-            f"a {unfinished_text(target)}\n(to give up instead, delete "
+            f"a {unfinished_text(target)}\n"
+            "(if it is still running, just wait for it; to give up instead, delete "
             f"{switching_marker(repo)} and look at `tgit status` before you commit)"
         )

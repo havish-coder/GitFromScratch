@@ -1,13 +1,19 @@
-"""The working folder: `status`, `switch` and `checkout`.
+"""The working folder: `status`, `switch` and `checkout`, and the plan and apply steps that
+they share with `merge` and `reset` (operations.py).
 
 Four snapshots, each a {path: blob hash}: HEAD's commit (H), the index (I), the folder (W,
 hashed now; stored times and sizes are never trusted) and the commit switched to (T).
-Invariant: a file is replaced or removed only if it holds what H and I hold for its path,
-and that blob is stored. The plan is checked before the first change. A switch that stops
-halfway leaves a marker, and running it again finishes it, once any file it then lists is
-moved away. Two gaps: a program that holds a file open and allows deleting can still write
-to it after the check, and a commit with names that are short 8.3 aliases of each other
-(which only a hostile one has) stops halfway and can't be finished, only given up.
+During a conflict a path has no I, only its stages: `status` shows just a code for it, and
+`switch` refuses.
+
+Invariant: a file is replaced or removed only if it holds what the caller of `plan` gave as
+I for its path, and that blob is stored. Everything that can fail from bad input is found
+before the first change; after it only the disk can fail. An operation that stops halfway
+leaves a marker, and running the named command again finishes it, once any file it then
+lists is moved away. Two gaps: a program that holds a file open and allows deleting can
+still write to it after the check, and a commit with names that are short 8.3 aliases of
+each other (which only a hostile one has) stops halfway and can't be finished, only given
+up.
 """
 
 import os
@@ -17,8 +23,9 @@ import tempfile
 from contextlib import nullcontext
 from pathlib import Path
 
-from tgit.history import read_commit, subject
+from tgit.history import drop_leftover_merge, merge_head, read_commit, subject
 from tgit.index import (
+    Entry,
     check_path,
     check_paths,
     folders,
@@ -27,6 +34,7 @@ from tgit.index import (
     new_entry,
     quote,
     read_index,
+    read_stages,
 )
 from tgit.objects import (
     FILE_MODE,
@@ -58,9 +66,20 @@ from tgit.repo import (
 )
 
 LONGEST_PATH = 259  # Windows' limit without opting into long paths
+# The stages a conflicted path has (1 base, 2 ours, 3 theirs) -> its code, as in Git.
+CONFLICTS = {
+    (1,): "DD",
+    (2,): "AU",
+    (3,): "UA",
+    (1, 2): "UD",
+    (1, 3): "DU",
+    (2, 3): "AA",
+    (1, 2, 3): "UU",
+}
+CONFLICT_CODES = frozenset(CONFLICTS.values())
 
 
-def _hash(file):
+def file_hash(file):
     return hash_object("blob", file.read_bytes())
 
 
@@ -144,25 +163,32 @@ def scan(repo, tracked):
 
 def status(repo):
     """[(code, path)] as `git status --porcelain` lists them: tracked paths, then untracked
-    ones, each in byte order. The first letter is H to I, the second I to W."""
-    index = {path: entry.oid for path, entry in read_index(repo).items()}
+    ones, each in byte order. The first letter is H to I, the second I to W; a conflicted
+    path gets the code of its stages instead."""
+    entries, conflicts = read_stages(repo)
+    index = {path: entry.oid for path, entry in entries.items()}
     head = commit_files(repo, read_head(repo)[1])
-    disk = scan(repo, index)
+    known = index.keys() | conflicts.keys()  # tracked, resolved or not
+    disk = scan(repo, known)
 
     rows = []
-    for path in sorted(head.keys() | index.keys()):
+    for path in sorted(head.keys() | known):
+        if path in conflicts:
+            stages = tuple(n for n, oid in enumerate(conflicts[path], 1) if oid)
+            rows.append((CONFLICTS[stages], path))
+            continue
         h, i = head.get(path), index.get(path)
         staged = " " if h == i else "A" if h is None else "D" if i is None else "M"
         unstaged = " "
         if i is not None:
-            unstaged = "D" if path not in disk else " " if _hash(disk[path]) == i else "M"
+            unstaged = "D" if path not in disk else " " if file_hash(disk[path]) == i else "M"
         if staged + unstaged != "  ":
             rows.append((staged + unstaged, path))
 
-    tracked = {_low(folder) for path in index for folder in folders(path)}
+    tracked = {_low(folder) for path in known for folder in folders(path)}
     untracked = set()
-    for path in disk.keys() - index.keys():
-        if any(folder in index for folder in folders(path)):
+    for path in disk.keys() - known:
+        if any(folder in known for folder in folders(path)):
             continue  # a tracked file is now a folder: Git shows only that it is gone
         # Show the topmost folder holding nothing tracked, else the file itself.
         new_folders = (f + b"/" for f in folders(path) if _low(f) not in tracked)
@@ -177,8 +203,8 @@ class _UserFile(TgitError):
     """Something was saved at a path while the switch was changing it."""
 
 
-def _refuse(paths, unfinished=False):
-    """`unfinished`: this run is to finish a stopped switch, when nothing can be committed."""
+def refuse(paths, unfinished=False, doing="switching"):
+    """`unfinished`: this run is to finish a stopped command, when nothing can be committed."""
     listed = "".join(f"\t{quote(path).decode()}\n" for path in sorted(paths))
     advice = "Commit or move them first."
     if unfinished:
@@ -186,10 +212,10 @@ def _refuse(paths, unfinished=False):
             "An earlier run stopped halfway: move them out of the project, "
             "then run the same command again."
         )
-    raise TgitError(f"switching would lose work, so nothing was changed:\n{listed}{advice}")
+    raise TgitError(f"{doing} would lose work, so nothing was changed:\n{listed}{advice}")
 
 
-def plan(head, target, index, disk, cwd, unfinished):
+def plan(head, target, index, disk, cwd, unfinished, doing="switching"):
     """(removes, writes, adopted): the paths to delete, {path: blob} to write, and
     {path: blob} whose file already holds that blob, so only the index takes it.
 
@@ -203,8 +229,8 @@ def plan(head, target, index, disk, cwd, unfinished):
 
     A write is still refused if a file or folder that stays is at, under or above its path
     (in any case), or if it would turn the current folder into a file.
-    `cwd` is the current folder, relative to the root and folded. `unfinished` only changes
-    the advice in a refusal. Changes nothing.
+    `cwd` is the current folder, relative to the root and folded. `unfinished` and `doing`
+    only change the words of a refusal. Changes nothing.
     """
     removes, writes, adopted, refused = [], {}, {}, set()
     for path in sorted(head.keys() | target.keys() | index.keys()):
@@ -213,7 +239,7 @@ def plan(head, target, index, disk, cwd, unfinished):
             continue
         if i == t and not (i is None and path in disk):
             continue
-        w = _hash(disk[path]) if path in disk else None
+        w = file_hash(disk[path]) if path in disk else None
         if i == h and w is not None and w == t:
             adopted[path] = t
         elif i == h and (w is None or w == i):
@@ -235,7 +261,7 @@ def plan(head, target, index, disk, cwd, unfinished):
         if taken or below_a_file or other_case:
             refused.add(path)
     if refused:
-        _refuse(refused, unfinished)
+        refuse(refused, unfinished, doing)
     for path in writes:
         if f"{cwd}/".startswith(_low(path) + "/"):
             raise TgitError(
@@ -246,8 +272,9 @@ def plan(head, target, index, disk, cwd, unfinished):
     return removes, writes, adopted
 
 
-def _check_disk(repo, index, removes, writes, adopted, disk, unfinished):
+def check_disk(repo, index, changes, disk, unfinished, doing="switching"):
     """The last checks that need the disk or the store, all before anything changes."""
+    removes, writes, adopted = changes
     for path in (*removes, *writes):
         full = repo.parent / path.decode("utf-8")
         # A junction or a short 8.3 name would make this path mean some other file.
@@ -261,7 +288,7 @@ def _check_disk(repo, index, removes, writes, adopted, disk, unfinished):
             for _, names, files in os.walk(full)
             for name in (*names, *files)
         ):
-            _refuse([path], unfinished)
+            refuse([path], unfinished, doing)
     old = {index[path] for path in (*removes, *writes) if path in disk}
     for oid in old | set(writes.values()) | set(adopted.values()):
         require(repo, oid, "blob")
@@ -275,7 +302,7 @@ def _check_disk(repo, index, removes, writes, adopted, disk, unfinished):
                 ) from None
 
 
-# --- switch: do ----------------------------------------------------------------
+# --- do ------------------------------------------------------------------------
 
 
 def _take_away(repo, file, oid):
@@ -285,14 +312,14 @@ def _take_away(repo, file, oid):
     aside = repo / f"tmp_{os.urandom(8).hex()}"
     os.rename(file, aside)
     try:
-        if _hash(aside) != oid:
-            raise _UserFile("the file changed while switching")
+        if file_hash(aside) != oid:
+            raise _UserFile("the file changed while tgit was working")
     except BaseException:
         try:
             os.rename(aside, file)
         except OSError:
             raise _UserFile(
-                f"{file} changed while switching; what was there is kept at {aside}"
+                f"{file} changed while tgit was working; what was there is kept at {aside}"
             ) from None
         raise
     os.chmod(aside, stat.S_IREAD | stat.S_IWRITE)  # Windows won't delete a read-only file
@@ -315,35 +342,72 @@ def _write_file(repo, file, data, old):
         try:
             os.rename(temp, file)
         except FileExistsError:
-            raise _UserFile("a new file appeared there while switching") from None
+            raise _UserFile("a new file appeared there while tgit was working") from None
     finally:
         Path(temp).unlink(missing_ok=True)
 
 
-def _apply(repo, entries, changes, disk, going_to, head_line, write_index, write_head):
-    """Carry out a checked plan: files, then the index, then HEAD (`head_line`, or None to
-    leave it). The marker is there from the first change until HEAD is written, so however
-    this stops, tgit knows, and running the same command again finishes the job."""
+def updated_index(index, changes):
+    """{path: blob} once the planned changes are made."""
     removes, writes, adopted = changes
-    new = {path: entry._replace(size=0) for path, entry in entries.items()}
+    new = {**index, **writes, **adopted}
+    for path in removes:
+        del new[path]
+    return new
+
+
+def _new_index(staged, entries, made):
+    """{path: Entry} holding the blobs of `staged`. An entry keeps the stat fields of the
+    file just written; any other gets size 0, so that Git compares the contents."""
+    new = {}
+    for path, oid in staged.items():
+        if path in made and made[path].oid == oid:
+            new[path] = made[path]
+        elif path in entries and entries[path].oid == oid:
+            new[path] = entries[path]._replace(size=0)
+        else:
+            new[path] = Entry(oid, 0, 0, 0)
+    return new
+
+
+def apply(repo, command, changes, old, disk, current, wanted, write_index, last=(), mark=False):
+    """Carry out a checked plan: files, then the index, then the `last` steps.
+
+    changes: what `plan` returned. old: what `plan` was given as I, so what each file to be
+    replaced holds. current and wanted: (entries, conflicts) now, and ({path: blob},
+    conflicts) to become; the index is not always the same as the folder.
+    last: [(what, function)], run after the index, so a branch moves last.
+
+    The marker holds `command` from the first change until the last step is done, so however
+    this stops, tgit knows, and running that command again finishes the job. `mark` asks for
+    it when only the last steps change something, and there are several changes.
+    """
+    removes, writes, adopted = changes
+    entries, conflicts = current
+    staged, new_conflicts = wanted
+    index_changes = (
+        any(changes)
+        or conflicts != new_conflicts
+        or staged != {path: entry.oid for path, entry in entries.items()}
+    )
     marker = switching_marker(repo)
-    if removes or writes or adopted:
+    if index_changes or mark:
         try:
             with locked(marker) as replace:
-                replace(going_to.encode("utf-8") + b"\n")
+                replace(command.encode("utf-8") + b"\n")
         except KeyboardInterrupt:
             raise TgitError(
                 "stopped at the start: interrupted. No file was changed; "
                 "run the same command again to finish."
             ) from None
+    made = {}  # path: the entry of each file written or adopted
     at = "index"
     try:
         # Removals first: README must be gone before readme can be written.
         for path in removes:
             at = quote(path).decode()
             if path in disk:
-                _take_away(repo, disk[path], entries[path].oid)
-            del new[path]
+                _take_away(repo, disk[path], old[path])
         for folder in sorted({f for p in removes for f in folders(p)}, reverse=True):
             try:
                 os.rmdir(repo.parent / folder.decode("utf-8"))
@@ -353,20 +417,19 @@ def _apply(repo, entries, changes, disk, going_to, head_line, write_index, write
         for path in sorted(writes, key=lambda p: (not re.search(rb"~[0-9]", p), p)):
             at = quote(path).decode()
             file = repo.parent / path.decode("utf-8")
-            old = entries[path].oid if path in disk else None
-            _write_file(repo, file, read_object(repo, writes[path])[1], old)
-            new[path] = new_entry(file, writes[path])
+            replaced = old[path] if path in disk else None
+            _write_file(repo, file, read_object(repo, writes[path])[1], replaced)
+            made[path] = new_entry(file, writes[path])
         for path, oid in adopted.items():
             at = quote(path).decode()
-            new[path] = new_entry(disk[path], oid)
+            made[path] = new_entry(disk[path], oid)
         at = "index"
-        if removes or writes or adopted:
-            write_index(index_bytes(new))
-        at = "HEAD"
-        if head_line:
-            write_head(head_line)
+        if index_changes:
+            write_index(index_bytes(_new_index(staged, entries, made), new_conflicts))
+        for at, step in last:
+            step()
         at = marker.name
-        retried(lambda: marker.unlink(missing_ok=True), marker)
+        clear_marker(repo)
     except (Exception, KeyboardInterrupt) as e:
         first = ""
         if isinstance(e, _UserFile):
@@ -375,6 +438,11 @@ def _apply(repo, entries, changes, disk, going_to, head_line, write_index, write
             f"stopped halfway at {at}: {str(e) or 'interrupted'}. "
             f"Your work is safe: {first}run the same command again to finish."
         ) from e
+
+
+def clear_marker(repo):
+    marker = switching_marker(repo)
+    retried(lambda: marker.unlink(missing_ok=True), marker)
 
 
 def _kept_changes(target, index, disk, changed):
@@ -389,13 +457,32 @@ def _kept_changes(target, index, disk, changed):
             continue  # gone from both the commit and the folder
         elif t is None:
             kept.append(("A", path))
-        elif not t == i == _hash(disk[path]):
+        elif not t == i == file_hash(disk[path]):
             kept.append(("M", path))
     return kept
 
 
-def _position(repo, oid):
+def position(repo, oid):
     return f"{short_hash(repo, oid)} {subject(read_commit(repo, oid).message)}"
+
+
+def current_folder(repo, cwd):
+    """(repo, `cwd` relative to the root and folded), both on real paths."""
+    repo = Path(os.path.realpath(repo))
+    try:
+        here = Path(os.path.realpath(cwd)).relative_to(repo.parent).as_posix()
+    except ValueError:  # reached through a junction that leads elsewhere
+        raise TgitError("the current folder is outside the repository") from None
+    return repo, fold(here)
+
+
+def _refuse_during_merge(repo):
+    if merge_head(repo) is not None:
+        raise TgitError(
+            "cannot switch branch while merging\n"
+            "Finish with `tgit commit --no-edit` (after `tgit add` of any conflicts), "
+            "or give up with `tgit merge --abort`."
+        )
 
 
 def switch(repo, cwd, name, create=False, detach=False):
@@ -406,18 +493,14 @@ def switch(repo, cwd, name, create=False, detach=False):
     The locks on the index and HEAD are taken before anything is read, and the target
     branch is locked too, so none of the three can move. HEAD is written last.
     """
-    repo = Path(os.path.realpath(repo))
-    try:
-        here = Path(os.path.realpath(cwd)).relative_to(repo.parent).as_posix()
-    except ValueError:  # reached through a junction that leads elsewhere
-        raise TgitError("the current folder is outside the repository") from None
-    here = fold(here)
-
+    repo, here = current_folder(repo, cwd)
     with locked(repo / "index") as write_index, locked(repo / "HEAD") as write_head:
         branch, old = read_head(repo)
         if create:
             refuse_unfinished_switch(repo)
+            _refuse_during_merge(repo)
             check_new_branch(repo, name)
+            drop_leftover_merge(repo)  # before HEAD moves, or it would look like a merge
             if old:
                 set_branch(repo, name, old, create=True)
             write_head(f"ref: {HEADS}{name}\n".encode("utf-8"))
@@ -438,23 +521,25 @@ def switch(repo, cwd, name, create=False, detach=False):
             new = tip or (old if stay else resolve(repo, name))
             going_to = new_branch or new
             refuse_unfinished_switch(repo, going_to)
+            _refuse_during_merge(repo)
             unfinished = unfinished_switch(repo) is not None
             entries = read_index(repo)
             index = {path: entry.oid for path, entry in entries.items()}
             head, target = commit_files(repo, old), commit_files(repo, new)
             disk = scan(repo, index)
             removes, writes, adopted = plan(head, target, index, disk, here, unfinished)
-            _check_disk(repo, index, removes, writes, adopted, disk, unfinished)
+            changes = (removes, writes, adopted)
+            check_disk(repo, index, changes, disk, unfinished)
 
             # Everything to report is read now: after the first change nothing may fail.
             kept = _kept_changes(target, index, disk, {*removes, *writes, *adopted})
             messages = []
             if branch is None and old != new:
-                messages.append(f"Previous HEAD position was {_position(repo, old)}")
+                messages.append(f"Previous HEAD position was {position(repo, old)}")
             head_line = None
             if not stay:
                 if new_branch is None:
-                    messages.append(f"HEAD is now at {_position(repo, new)}")
+                    messages.append(f"HEAD is now at {position(repo, new)}")
                     head_line = f"{new}\n".encode("utf-8")
                 else:
                     already = new_branch == branch
@@ -462,6 +547,8 @@ def switch(repo, cwd, name, create=False, detach=False):
                     messages.append(f"{verb} '{name}'")
                     head_line = f"ref: {HEADS}{new_branch}\n".encode("utf-8")
 
-            changes = (removes, writes, adopted)
-            _apply(repo, entries, changes, disk, going_to, head_line, write_index, write_head)
+            last = [("HEAD", lambda: write_head(head_line))] if head_line else []
+            current, wanted = (entries, {}), (updated_index(index, changes), {})
+            drop_leftover_merge(repo)  # before HEAD moves, or it would look like a merge
+            apply(repo, going_to, changes, index, disk, current, wanted, write_index, last)
     return messages, kept

@@ -26,7 +26,7 @@ Only one writer per set of files at a time. The orchestrator owns the plan, the 
 
 ## Current milestone
 
-**M3: Myers diff and `diff`**. The M2 grill is still owed. The M0 and M1 grills ended early at the user's request. Their revisit items are in `docs/PROGRESS.md`. See `docs/PROGRESS.md` for status and `docs/DECISIONS.md` for every design decision (ADRs).
+**M4: merge base, fast-forward, three-way merge, conflicts**. M5 needs its own plan and the user's "go". The M2, M3 and M4 grills are still owed. The M0 and M1 grills ended early at the user's request. Their revisit items are in `docs/PROGRESS.md`. See `docs/PROGRESS.md` for status and `docs/DECISIONS.md` for every design decision (ADRs).
 
 ## Stack (ADR-001)
 

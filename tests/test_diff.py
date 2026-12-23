@@ -445,6 +445,55 @@ def test_ordinary_edits_look_as_git_shows_them(scratch, git):
     assert equal >= 190, f"{equal} of 200"
 
 
+# --- a run of changes goes back beside the other file's ----------------------------------
+
+# Sliding alone moves a run of changed lines as far down as it goes. Git then moves it back up
+# to the last place where it is beside a run of changes in the other file, so that the two
+# show as one change. Each of these has one of its lines in the wrong place without that step.
+SLID_BACK = {
+    "replaced-before-an-equal-line": (b"a\na\n", b"b\na\n"),
+    "replaced-line-becomes-a-copy-of-the-next": (b"a\nb\n", b"b\nb\n"),
+    "two-lines-for-one": (b"b\nb\n", b"a\na\nb\n"),
+    "one-line-for-two": (b"a\na\na\n", b"b\na\n"),
+    "a-different-line-after-the-change": (b"a\nb\nc\n", b"c\nc\n"),
+    "three-equal-lines": (b"b\nb\nb\n", b"{\nb\n"),
+    "between-unchanged-lines": (b"top\n}\n}\nend\n", b"top\nx\n}\nend\n"),
+    # It passes two runs of the other file: it goes back to the last one, not the first.
+    "beside-the-last-of-two-runs": (b"a\na\n", b"b\na\nb\n"),
+    # The old file is slid before the new one: the other order gives other hunks.
+    "old-file-is-slid-first": (b"a\nb\nb\na\n", b"b\na\na\n"),
+}
+
+
+@pytest.fixture(scope="module")
+def git_slid_back(tmp_path_factory):
+    folder = tmp_path_factory.mktemp("slid")
+    for side, name in enumerate(("old", "new")):
+        (folder / name).mkdir()
+        for case, pair in SLID_BACK.items():
+            (folder / name / case).write_bytes(pair[side])
+    options = ("--no-index", "--no-renames", "--no-indent-heuristic", "--minimal")
+    result = run_git("diff", *options, "old", "new", cwd=folder, check=False)
+    hunks = {}
+    for block in (b"\n" + result.stdout).split(b"\ndiff --git ")[1:]:
+        name = block.split(b"\n", 1)[0].rsplit(b"/", 1)[1].decode()
+        hunks[name] = block[block.index(b"\n@@ ") + 1 :].rstrip(b"\n") + b"\n"
+    assert set(hunks) == set(SLID_BACK)
+    return hunks
+
+
+@pytest.mark.parametrize("name", SLID_BACK)
+def test_a_run_of_changes_is_slid_back_beside_the_other_files_run(name, git_slid_back):
+    assert tgit_diff().unified(*SLID_BACK[name]) == git_slid_back[name]
+
+
+@pytest.mark.parametrize("name", SLID_BACK)
+def test_sliding_back_keeps_the_script_shortest_and_right(name):
+    old, new = map(lf_lines, SLID_BACK[name])
+    length = len(old) + len(new) - 2 * lcs_table(old, new)[-1][-1]
+    check_script(tgit_diff().compare(old, new), old, new, length)
+
+
 # --- more edits than are searched in one go ---------------------------------------------
 
 

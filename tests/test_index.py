@@ -353,7 +353,6 @@ DAMAGE = {
     "wrong-order": lambda o: build_index(entry(b"g", o), entry(b"f", o)),
     "duplicate": lambda o: build_index(entry(b"f", o), entry(b"f", o)),
     "file-and-folder": lambda o: build_index(entry(b"a", o), entry(b"a-b", o), entry(b"a/x", o)),
-    "conflict-stage": lambda o: one(o, stage=1),
     "assume-valid": lambda o: one(o, flags=0x8000),
     "mode-executable": lambda o: one(o, mode=0o100755),
     "path-dot-dot": lambda o: one(o, b"../f"),

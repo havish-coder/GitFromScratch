@@ -14,6 +14,7 @@ from array import array
 
 CONTEXT = 3  # unchanged lines shown around a change
 MAX_EDITS = 4000  # searched in one go: at most a few seconds and about 35 MB
+BINARY_WINDOW = 8000  # as Git: a NUL byte among the first 8000 makes a file binary
 
 
 def split_lines(data):
@@ -23,6 +24,10 @@ def split_lines(data):
     """
     *whole, rest = data.split(b"\n")
     return [line + b"\n" for line in whole] + ([rest] if rest else [])
+
+
+def is_binary(data):
+    return b"\0" in data[:BINARY_WINDOW]
 
 
 # --- the edit script -----------------------------------------------------------
@@ -35,7 +40,10 @@ def compare(old, new):
     Within one change, all "-" lines come before all "+" lines.
     """
     deleted, inserted = _changed(old, new)
-    deleted, inserted = _slide(old, deleted), _slide(new, inserted)
+    # In this order, as Git: the old file beside the new one as searched, then the new file
+    # beside the finished old one.
+    deleted = _slide(old, deleted, inserted)
+    inserted = _slide(new, inserted, deleted)
     script = []
     i = j = 0
     while i < len(old) or j < len(new):
@@ -173,29 +181,52 @@ def _walk_back(steps, x, y):
     return pairs + [(i, i) for i in range(x)]  # equal lines before the first edit
 
 
-def _slide(lines, changed):
-    """The flags with each run of changed lines moved as far up as it goes, then as far
-    down, which is where Git usually shows it. The script gets no longer and no shorter."""
-    up = _slide_down(lines[::-1], changed[::-1])[::-1]
-    return _slide_down(lines, up)
+def _slide(lines, changed, other):
+    """The flags with each run of changed lines where Git shows it. The script gets no
+    longer and no shorter.
 
-
-def _slide_down(lines, changed):
-    """The flags with each run moved as far down as it goes.
-
-    A run may move down by one when its first line equals the line after it: keeping the
-    one or the other leaves the same text. A run that reaches another run joins it.
+    A run may move up by one when the line above it equals its last line, and down when its
+    first line equals the line below: keeping the one or the other leaves the same text. A
+    run that reaches another one joins it. From first to last, each run is moved as far up
+    as it goes, then as far down (again if it has grown), and then back up to the lowest
+    place where it lies beside a run of `other`, the other file's flags, if it passed one.
     """
-    changed = list(changed)
-    first = 0  # changed[first:end] is the run being moved
-    for end in range(len(lines)):
-        if changed[end]:
-            continue  # the run goes on
-        if first < end and lines[first] == lines[end]:
-            changed[first], changed[end] = False, True
-            first += 1
+    # Runs of the two files lie beside each other if as many unchanged lines are before them.
+    beside, unchanged = set(), 0
+    for flag in other:
+        if flag:
+            beside.add(unchanged)
         else:
-            first = end + 1
+            unchanged += 1
+
+    changed = list(changed)
+    end = kept = 0  # `kept` counts the unchanged lines before the current run
+    while end < len(lines):
+        if not changed[end]:
+            end, kept = end + 1, kept + 1
+            continue
+        first = end  # changed[first:end] is the run being moved
+        while end < len(lines) and changed[end]:
+            end += 1
+        size = 0
+        while size != end - first:
+            size = end - first
+            while first > 0 and lines[first - 1] == lines[end - 1]:  # up
+                first, end, kept = first - 1, end - 1, kept - 1
+                changed[first], changed[end] = True, False
+                while first > 0 and changed[first - 1]:
+                    first -= 1
+            match = end if kept in beside else None  # its end when last beside a run
+            while end < len(lines) and lines[first] == lines[end]:  # down
+                changed[first], changed[end] = False, True
+                first, end, kept = first + 1, end + 1, kept + 1
+                while end < len(lines) and changed[end]:
+                    end += 1
+                if kept in beside:
+                    match = end
+        while match is not None and end > match:  # back: these moves were just made
+            first, end, kept = first - 1, end - 1, kept - 1
+            changed[first], changed[end] = True, False
     return changed
 
 

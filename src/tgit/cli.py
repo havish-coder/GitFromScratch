@@ -7,13 +7,17 @@ import sys
 from pathlib import Path
 
 from tgit import __version__
+from tgit.graph import draw
 from tgit.history import (
     NOTHING_TO_COMMIT,
     EmptyMessage,
     NothingToCommit,
     commit,
     format_commit,
+    merge_bases,
+    merge_head,
     subject,
+    topological,
     walk,
 )
 from tgit.index import add, ls_files, quote, read_index
@@ -26,8 +30,17 @@ from tgit.objects import (
     write_object,
     write_tree,
 )
+from tgit.operations import abort_merge, merge, reset
 from tgit.patch import commit_summary, commits_patch, staged_patch, unstaged_patch
-from tgit.refs import branches, read_head, resolve, set_branch, short_hash, update_ref
+from tgit.refs import (
+    branches,
+    delete_branch,
+    read_head,
+    resolve,
+    set_branch,
+    short_hash,
+    update_ref,
+)
 from tgit.repo import (
     TgitError,
     find_repo,
@@ -36,7 +49,7 @@ from tgit.repo import (
     unfinished_switch,
     unfinished_text,
 )
-from tgit.worktree import status, switch
+from tgit.worktree import CONFLICT_CODES, status, switch
 
 
 def _out(data):
@@ -106,9 +119,9 @@ def cmd_add(args):
 
 def cmd_ls_files(args):
     lines = []
-    for path, entry in ls_files(find_repo(Path.cwd()), Path.cwd()):
-        stage = b"100644 %s 0\t" % entry.oid.encode() if args.stage else b""
-        lines.append(stage + quote(path) + b"\n")
+    for path, stage, oid in ls_files(find_repo(Path.cwd()), Path.cwd()):
+        fields = b"100644 %s %d\t" % (oid.encode(), stage) if args.stage else b""
+        lines.append(fields + quote(path) + b"\n")
     _out(b"".join(lines))
 
 
@@ -140,22 +153,58 @@ def cmd_update_ref(args):
     update_ref(find_repo(Path.cwd()), args.ref, args.hash)
 
 
-def cmd_commit(args):
-    if len(args.message) > 1:
+def _one_message(messages):
+    """The text of -m, or None without it."""
+    if messages is None:
+        return None
+    if len(messages) > 1:
         raise TgitError("only one -m is supported")
+    return messages[0]
+
+
+def _empty_message():
+    _err("Aborting commit due to empty commit message.")
+    return 1
+
+
+def cmd_merge(args):
+    message = _one_message(args.message)
+    if args.abort:
+        if args.name is not None or message is not None or args.no_ff:
+            raise TgitError("merge --abort takes nothing else")
+        abort_merge(find_repo(Path.cwd()), Path.cwd())
+        return
+    if args.name is None:
+        raise TgitError("merge needs a commit, or --abort")
     repo = find_repo(Path.cwd())
     try:
-        branch, parent, oid, message = commit(repo, args.message[0])
+        code, out = merge(repo, Path.cwd(), args.name, message, args.no_ff)
+    except EmptyMessage:
+        return _empty_message()
+    _out(out)
+    return code
+
+
+def cmd_reset(args):
+    _out(reset(find_repo(Path.cwd()), Path.cwd(), args.mode, args.commit))
+
+
+def cmd_commit(args):
+    message = _one_message(args.message)  # None with --no-edit
+    repo = find_repo(Path.cwd())
+    try:
+        branch, parent, oid, message, merged = commit(repo, message)
     except NothingToCommit:
         _out(NOTHING_TO_COMMIT.encode() + b"\n")
         return 1
     except EmptyMessage:
-        _err("Aborting commit due to empty commit message.")
-        return 1
+        return _empty_message()
     where = branch or "detached HEAD"
     root = "" if parent else " (root-commit)"
     first = f"[{where}{root} {short_hash(repo, oid)}] {subject(message)}\n".encode("utf-8")
     _out(first)
+    if merged:  # Git prints no summary for a merge commit
+        return
     # The commit exists by now, so a summary that can't be made is only a warning.
     try:
         _out(commit_summary(repo, parent, oid))
@@ -181,19 +230,53 @@ def cmd_diff(args):
 def cmd_log(args):
     repo = find_repo(Path.cwd())
     branch, tip = read_head(repo)
-    if tip is None:
+    if args.all:  # every branch in name order, then a detached HEAD
+        tips = [*branches(repo).values(), *([tip] if branch is None else [])]
+    elif tip is None:
         raise TgitError(f"your current branch '{branch}' does not have any commits yet")
-    for number, (oid, entry) in enumerate(walk(repo, tip)):
-        if args.oneline:
-            _out(f"{short_hash(repo, oid)} {subject(entry.message)}\n".encode("utf-8"))
-        else:
-            merged = entry.parents if len(entry.parents) > 1 else []
-            parents = [short_hash(repo, parent) for parent in merged]
-            _out((b"\n" if number else b"") + format_commit(oid, entry, parents))
+    else:
+        tips = [tip]
+    if args.graph:
+        _log_graph(repo, tips, args.oneline)
+        return
+    for number, (oid, entry) in enumerate(walk(repo, *tips)):
+        shown = _log_entry(repo, oid, entry, args.oneline)  # first: it may fail
+        _out((b"\n" if number and not args.oneline else b"") + shown)
+
+
+def _log_entry(repo, oid, entry, oneline):
+    if oneline:
+        return f"{short_hash(repo, oid)} {subject(entry.message)}\n".encode("utf-8")
+    merged = entry.parents if len(entry.parents) > 1 else []
+    return format_commit(oid, entry, [short_hash(repo, parent) for parent in merged])
+
+
+def _log_graph(repo, tips, oneline):
+    commits = topological(repo, *tips)
+    if any(len(entry.parents) > 2 for _, entry in commits):  # before anything is printed
+        raise TgitError("log --graph can't draw a commit with more than two parents")
+    drawn = [
+        (oid, entry.parents, _log_entry(repo, oid, entry, oneline).decode().split("\n")[:-1])
+        for oid, entry in commits
+    ]
+    for line in draw(drawn, blank_between=not oneline):
+        _out(line.encode("utf-8") + b"\n")
+
+
+def cmd_merge_base(args):
+    repo = find_repo(Path.cwd())
+    bases = merge_bases(repo, resolve(repo, args.a), resolve(repo, args.b))
+    if not bases:
+        return 1
+    shown = bases if args.all else bases[:1]
+    _out("".join(oid + "\n" for oid in shown).encode())
 
 
 def cmd_branch(args):
     repo = find_repo(Path.cwd())
+    if args.delete:
+        _delete_branch(repo, args.name, args.start)
+        return
     if args.name is not None:
         start = "HEAD" if args.start is None else args.start
         set_branch(repo, args.name, resolve(repo, start), create=True)
@@ -202,6 +285,17 @@ def cmd_branch(args):
     lines = ["* (no branch)"] if current is None else []
     lines += [("* " if name == current else "  ") + name for name in branches(repo)]
     _out("".join(line + "\n" for line in lines).encode("utf-8"))
+
+
+def _delete_branch(repo, name, extra):
+    if name is None or extra is not None:
+        raise TgitError("branch -d takes one branch name")
+
+    def merged(head, oid):
+        return any(found == oid for found, _ in walk(repo, head))
+
+    oid = delete_branch(repo, name, merged)
+    _out(f"Deleted branch {name} (was {short_hash(repo, oid)}).\n".encode("utf-8"))
 
 
 def _shown(path):
@@ -224,16 +318,26 @@ def cmd_status(args):
         lines.append(f"A {unfinished_text(target)}".encode("utf-8"))
     if tip is None:
         lines.append(b"No commits yet")
-    staged = [(code[0], path) for code, path in rows if code[0] not in " ?"]
-    unstaged = [(code[1], path) for code, path in rows if code[1] not in " ?"]
-    for title, part in ((b"Staged:", staged), (b"Not staged:", unstaged)):
+    merging = merge_head(repo) is not None
+    if merging:
+        lines += [
+            b"A merge is in progress.",
+            b"To finish it: fix any conflicts, `tgit add` them, then `tgit commit --no-edit`.",
+            b"To give it up: `tgit merge --abort`.",
+        ]
+    conflicts = [(code, path) for code, path in rows if code in CONFLICT_CODES]
+    normal = [(code, path) for code, path in rows if code not in CONFLICT_CODES]
+    staged = [(code[0], path) for code, path in normal if code[0] not in " ?"]
+    unstaged = [(code[1], path) for code, path in normal if code[1] not in " ?"]
+    parts = ((b"Conflicts:", conflicts), (b"Staged:", staged), (b"Not staged:", unstaged))
+    for title, part in parts:
         if part:
             lines.append(title)
             lines += [b"  %s  %s" % (letter.encode(), _shown(path)) for letter, path in part]
     untracked = [b"  " + _shown(path) for code, path in rows if code == "??"]
     if untracked:
         lines += [b"Untracked:", *untracked]
-    if not staged:
+    if not (staged or conflicts or merging):
         lines.append(NOTHING_TO_COMMIT.encode())
     _out(b"".join(line + b"\n" for line in lines))
 
@@ -294,7 +398,26 @@ def _build_parser():
     command.add_argument("hash")
 
     command = subcommand("commit", cmd_commit, "commit the index on the current branch")
-    command.add_argument("-m", dest="message", action="append", required=True, metavar="<msg>")
+    how = command.add_mutually_exclusive_group(required=True)
+    how.add_argument("-m", dest="message", action="append", metavar="<msg>")
+    how.add_argument("--no-edit", action="store_true", help="the merge's own message")
+
+    command = subcommand("merge", cmd_merge, "join another line of history into HEAD")
+    command.add_argument("name", nargs="?", metavar="<commit>")
+    command.add_argument("-m", dest="message", action="append", metavar="<msg>")
+    command.add_argument("--no-ff", action="store_true", help="always make a merge commit")
+    command.add_argument("--abort", action="store_true", help="give up the merge in progress")
+
+    command = subcommand("reset", cmd_reset, "move the current branch to a commit")
+    mode = command.add_mutually_exclusive_group()
+    for name, text in (
+        ("soft", "move only the branch"),
+        ("mixed", "and set the index (the default)"),
+        ("hard", "and the tracked files"),
+    ):
+        mode.add_argument(f"--{name}", dest="mode", action="store_const", const=name, help=text)
+    command.set_defaults(mode="mixed")
+    command.add_argument("commit", nargs="?", default="HEAD", metavar="<commit>")
 
     command = subcommand("diff", cmd_diff, "show the changed lines")
     command.add_argument("--staged", action="store_true", help="HEAD against the index")
@@ -302,8 +425,16 @@ def _build_parser():
 
     command = subcommand("log", cmd_log, "show the history of HEAD")
     command.add_argument("--oneline", action="store_true", help="one line per commit")
+    command.add_argument("--graph", action="store_true", help="draw the lines of history")
+    command.add_argument("--all", action="store_true", help="every branch, not only HEAD")
 
-    command = subcommand("branch", cmd_branch, "list branches, or create one")
+    command = subcommand("merge-base", cmd_merge_base, "find where two histories meet")
+    command.add_argument("--all", action="store_true", help="every base, not just the first")
+    command.add_argument("a", metavar="<commit>")
+    command.add_argument("b", metavar="<commit>")
+
+    command = subcommand("branch", cmd_branch, "list, create or delete branches")
+    command.add_argument("-d", dest="delete", action="store_true", help="delete a merged one")
     command.add_argument("name", nargs="?")
     command.add_argument("start", nargs="?", metavar="<start>")
 
