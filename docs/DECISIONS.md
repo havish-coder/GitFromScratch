@@ -352,3 +352,25 @@ Skipped as a separate step at the user's request. Depth is calibrated during eac
 **Why.** Once the interfaces are fixed in a contract, the three teams don't have to wait for each other.
 
 **Trade-off.** Clearly more usage than one team. The time saved is limited by the steps that must wait: the contract, joining the parts, and the final checks. A wrong contract costs three teams at once, so it is written and checked first.
+
+## ADR-031: How pull requests work (2026-12-24, HANDOVER task 2) — proposed, not agreed yet
+
+**Context.** M6 adds pull requests, reviews and a protected `main` to the server. Branches are files and everything else is in PostgreSQL, so a merge has to change two stores that can't change in one step. The exact interfaces are in `docs/contracts/m6.md`.
+
+**Decision.**
+1. **The merge is saved as a plan first,** then `main` moves, then the row is finished. After a crash the server looks whether `main` holds the planned commit and corrects the row.
+2. **The branches decide,** not the database, as in M5.
+3. **The head isn't stored** while a pull request is open. It is read from the branch, and each review names the commit it is about.
+4. **An approval ends with the next push. A request for changes doesn't.**
+5. **Protection is off at first** and, once on, binds admins too.
+6. **Merging is slow work outside the locks,** repeated if `main` moved meanwhile.
+7. **Merge commits carry** `<name>@users.tinyforge.invalid`, because our accounts have no email.
+
+**Why.**
+- Choices 1 and 2: HANDOVER suggests RefGate's way, where the database decides and the files are repaired from it. But M5's pushes already let the files decide. Two opposite rules for the same branch would be hard to get right, and real Git can only check the files.
+- Choice 3: a stored head would be a second truth, which every push would have to update.
+- Choice 4: otherwise code nobody has seen could be merged, or a tiny push could remove an objection.
+
+**Trade-off.**
+- Two transactions for each merge, and every move of `main` first looks for an unfinished plan.
+- Showing a pull request computes the merge again. The answer depends only on two commits, so it can be cached.
