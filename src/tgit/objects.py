@@ -7,18 +7,13 @@ import hashlib
 import os
 import re
 import tempfile
-import time
 import zlib
-from datetime import datetime
 
-from tgit.repo import TgitError
+from tgit.repo import TgitError, read_file, retried
 
 HEADER = re.compile(rb"(blob|tree|commit|tag) (0|[1-9][0-9]*)\x00")
 FOLDER_MODE = b"40000"  # stored without a leading zero; fsck complains otherwise
 FILE_MODE = b"100644"
-# Git trims these from both ends of a name or email before hashing: control
-# characters, space and some punctuation.
-IDENTITY_TRIM = "".join(map(chr, range(1, 33))) + "\"',:;<>\\"
 
 
 def _with_header(kind, data):
@@ -39,8 +34,9 @@ def _object_path(repo, oid):
 def write_object(repo, kind, data):
     """Store an object and return its name.
 
-    Name equals content hash, so an existing file is never rewritten. A new one appears
-    by rename, so a crash never leaves half an object under a real name.
+    Name equals content hash, so a file that is already there is right. A new one appears
+    by rename, so a crash never leaves half an object under a real name. If another writer
+    stores the same object at the same moment, either copy may win: both are right.
     """
     oid = hash_object(kind, data)
     path = _object_path(repo, oid)
@@ -48,25 +44,41 @@ def write_object(repo, kind, data):
         return oid
     path.parent.mkdir(exist_ok=True)
     handle, temp = tempfile.mkstemp(prefix="tmp_obj_", dir=path.parent)
+
+    def place():
+        try:
+            os.replace(temp, path)  # Windows refuses while someone has `path` open
+        except (FileExistsError, PermissionError):
+            if not path.exists():
+                raise  # the temp file is held for a moment: retried() tries again
+
     try:
         with os.fdopen(handle, "wb") as f:
             f.write(zlib.compress(_with_header(kind, data)))
-        os.replace(temp, path)
-    except BaseException:
-        os.unlink(temp)
-        raise
+        retried(place, path)
+    finally:
+        try:
+            os.unlink(temp)  # already gone if the rename happened
+        except OSError:
+            pass  # a leftover temp file must not hide success or the real error
     return oid
 
 
 def read_object(repo, oid):
-    """Return (kind, data), only if header, size and hash all agree with the name."""
+    """Return (kind, data), only if the file is exactly one zlib stream, and header, size
+    and hash all agree with the name."""
     path = _object_path(repo, oid)
     if not path.is_file():
         raise TgitError(f"object not found: {oid}")
+    stream = zlib.decompressobj()
     try:
-        raw = zlib.decompress(path.read_bytes())
+        raw = stream.decompress(read_file(path))
     except zlib.error as e:
         raise TgitError(f"corrupt object {oid}: {e}") from e
+    if not stream.eof:  # decompressobj does not raise for a file cut short
+        raise TgitError(f"corrupt object {oid}: truncated")
+    if stream.unused_data:
+        raise TgitError(f"corrupt object {oid}: garbage after the zlib data")
     header = HEADER.match(raw)
     if not header:
         raise TgitError(f"corrupt object {oid}: bad header")
@@ -159,54 +171,3 @@ def format_offset(minutes):
     # Split the absolute value: divmod(-210, 60) would give (-4, 30), not -03:30.
     hours, rest = divmod(abs(minutes), 60)
     return f"{'-' if minutes < 0 else '+'}{hours:02}{rest:02}"
-
-
-def _check_date(variable, date):
-    """Git rewrites some dates before hashing (it even swaps "-0001" for the local zone).
-
-    Only the form Git keeps unchanged is accepted.
-    """
-    match = re.fullmatch("(?:0|[1-9][0-9]{0,11}) [+-]([0-9]{2})([0-5][0-9])", date)
-    if not match or int(match[1]) * 60 + int(match[2]) > 14 * 60 or date.endswith(("-0000", "-0001")):
-        raise TgitError(
-            f"{variable} must be '<seconds> <+hhmm or -hhmm>' "
-            f"(like '1700000000 +0530', at most 14 hours), got: {date}"
-        )
-
-
-def _person(role):
-    """The "Name <email> seconds zone" text for AUTHOR or COMMITTER, from Git's variables."""
-    values = []
-    for field in ("NAME", "EMAIL"):
-        variable = f"GIT_{role}_{field}"
-        # Git tidies identity before hashing; skipping that would change the hash.
-        value = os.environ.get(variable, "").strip(IDENTITY_TRIM)
-        if not value:
-            raise TgitError(f"{role.lower()} {field.lower()} is unknown: set {variable}")
-        if any(c in value for c in "<>\n"):  # these would break the line's structure
-            raise TgitError(f"{variable} must not contain <, > or a newline")
-        values.append(value)
-
-    date = os.environ.get(f"GIT_{role}_DATE")
-    if date is None:
-        date = _now()
-    else:
-        _check_date(f"GIT_{role}_DATE", date)
-    return f"{values[0]} <{values[1]}> {date}"
-
-
-def _now():
-    seconds = int(time.time())
-    offset = datetime.fromtimestamp(seconds).astimezone().utcoffset()
-    minutes = int(offset.total_seconds()) // 60
-    return f"{seconds} {format_offset(minutes)}"
-
-
-def commit_content(tree, parents, message):
-    """Header lines, a blank line, then the message ending in one newline unless empty."""
-    lines = [f"tree {tree}"]
-    lines += [f"parent {parent}" for parent in parents]
-    lines += [f"author {_person('AUTHOR')}", f"committer {_person('COMMITTER')}"]
-    if message and not message.endswith("\n"):
-        message += "\n"
-    return ("\n".join(lines) + "\n\n" + message).encode("utf-8")

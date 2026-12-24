@@ -23,6 +23,7 @@ import tempfile
 from contextlib import nullcontext
 from pathlib import Path
 
+from tgit import config
 from tgit.history import drop_leftover_merge, merge_head, read_commit, subject
 from tgit.index import (
     Entry,
@@ -50,7 +51,10 @@ from tgit.refs import (
     branches,
     check_new_branch,
     locked_branch,
+    locked_new_branch,
     read_head,
+    remote_branches,
+    remotes,
     resolve,
     set_branch,
     short_hash,
@@ -66,6 +70,8 @@ from tgit.repo import (
 )
 
 LONGEST_PATH = 259  # Windows' limit without opting into long paths
+MAX_FILES = 100_000  # most files, and most folders, of a tree that is read
+MAX_PATHS = 512 * 1024 * 1024  # all its paths together: the bytes of each times its parts
 # The stages a conflicted path has (1 base, 2 ours, 3 theirs) -> its code, as in Git.
 CONFLICTS = {
     (1,): "DD",
@@ -93,30 +99,57 @@ def _low(path):
 
 def tree_files(repo, tree):
     """{path: blob hash} for every file of a tree. A tree may come from anyone, so any name
-    or mode that can't safely become a file is fatal. A loop, so depth has no limit."""
-    files = {}
+    or mode that can't safely become a file is fatal. A loop, so depth has no limit.
+
+    No blob is read. Each distinct tree is read once, and files and folders are counted
+    before they are kept, so a tree that names one big subtree again and again is refused
+    after at most MAX_FILES of each.
+    """
+    files, count, size = {}, 0, 0
+    read = {}  # tree hash: its (folders, files), each [(name, hash)]
     pending = [(tree, b"")]
     while pending:
         oid, prefix = pending.pop()
-        kind, data = read_object(repo, oid)
-        if kind != "tree":
-            raise TgitError(f"{oid} is a {kind}, not a tree")
-        entries = list(parse_tree(data))
-        names = {name for _, name, _ in entries}
-        if tree_content(entries) != data or len(names) != len(entries):
-            raise TgitError(f"unsupported tree {oid}: bad order or repeated name")
-        for mode, name, child in entries:
-            if b"/" in name:
-                raise TgitError(f"unsupported tree {oid}: a name holds '/'")
-            check_path(name)
-            if mode == FOLDER_MODE:
-                pending.append((child, prefix + name + b"/"))
-            elif mode == FILE_MODE:
-                files[prefix + name] = child
-            else:
-                raise TgitError(f"unsupported tree {oid}: mode {mode.decode()}")
+        if oid not in read:
+            read[oid] = _tree_entries(repo, oid)
+        below, blobs = read[oid]
+        count += len(below)
+        if count > MAX_FILES or len(files) + len(blobs) > MAX_FILES:
+            raise TgitError(f"tree {tree} has more than {MAX_FILES} files or folders")
+        # Checking a path looks at each folder above it, so deep folders with long names cost
+        # much more than their number says.
+        parts = prefix.count(b"/") + 1
+        size += parts * sum(len(prefix) + len(name) for name, _ in (*below, *blobs))
+        if size > MAX_PATHS:
+            raise TgitError(f"the paths of tree {tree} are too long")
+        pending += [(child, prefix + name + b"/") for name, child in below]
+        for name, child in blobs:
+            files[prefix + name] = child
     check_paths(files)
     return files
+
+
+def _tree_entries(repo, oid):
+    """(folders, files) of one tree object, each [(name, hash)], or TgitError."""
+    kind, data = read_object(repo, oid)
+    if kind != "tree":
+        raise TgitError(f"{oid} is a {kind}, not a tree")
+    entries = list(parse_tree(data))
+    names = {name for _, name, _ in entries}
+    if tree_content(entries) != data or len(names) != len(entries):
+        raise TgitError(f"unsupported tree {oid}: bad order or repeated name")
+    below, blobs = [], []
+    for mode, name, child in entries:
+        if b"/" in name:
+            raise TgitError(f"unsupported tree {oid}: a name holds '/'")
+        check_path(name)
+        if mode == FOLDER_MODE:
+            below.append((name, child))
+        elif mode == FILE_MODE:
+            blobs.append((name, child))
+        else:
+            raise TgitError(f"unsupported tree {oid}: mode {mode.decode()}")
+    return below, blobs
 
 
 def commit_files(repo, oid):
@@ -485,13 +518,27 @@ def _refuse_during_merge(repo):
         )
 
 
+def _on_a_remote(repo, name):
+    """(remote, commit) of the one configured remote with a branch `name`, else None."""
+    folders_there = remotes(repo)
+    found = []
+    for remote in config.remotes(repo):
+        if remote in folders_there and name in (there := remote_branches(repo, remote)):
+            found.append((remote, there[name]))
+    if len(found) > 1:
+        raise TgitError(f"'{name}' matched multiple ({len(found)}) remote tracking branches")
+    return found[0] if found else None
+
+
 def switch(repo, cwd, name, create=False, detach=False):
     """Move HEAD to branch `name` (with `detach`, also to any commit) and bring the index
-    and folder along; with `create`, start branch `name` here. Returns (messages, kept
-    changes).
+    and folder along; with `create`, start branch `name` here. Without `detach`, a name
+    that only one remote has starts the branch there and follows it. Returns (messages,
+    kept changes, the line about the upstream or None).
 
     The locks on the index and HEAD are taken before anything is read, and the target
-    branch is locked too, so none of the three can move. HEAD is written last.
+    branch is locked too (for a new upstream, the config as well), so none of them can
+    move. All checks come before the first change. HEAD is written last.
     """
     repo, here = current_folder(repo, cwd)
     with locked(repo / "index") as write_index, locked(repo / "HEAD") as write_head:
@@ -504,21 +551,34 @@ def switch(repo, cwd, name, create=False, detach=False):
             if old:
                 set_branch(repo, name, old, create=True)
             write_head(f"ref: {HEADS}{name}\n".encode("utf-8"))
-            return [f"Switched to a new branch '{name}'"], []
+            return [f"Switched to a new branch '{name}'"], [], None
 
         existing = branches(repo)
         stay = detach and name == "HEAD" and old is not None
+        start = None  # (remote, commit) if the branch has to be made
         if stay:
             new_branch = branch
         elif name in existing:  # a branch wins over a short hash of the same spelling
             new_branch = name
         elif detach:
             new_branch = None
+        elif start := _on_a_remote(repo, name):
+            new_branch = name
         else:
             raise TgitError(f"no branch named '{name}' (to look at a commit, use checkout)")
 
-        with locked_branch(repo, new_branch) if new_branch else nullcontext() as tip:
-            new = tip or (old if stay else resolve(repo, name))
+        upstream_lock = branch_lock = nullcontext()
+        if start:
+            upstream_lock = config.locked_upstream(repo, name, start[0], name)
+            branch_lock = locked_new_branch(repo, name)
+        elif new_branch:
+            branch_lock = locked_branch(repo, new_branch)
+        # `held` is the branch's commit, or for a new branch the function that makes it.
+        with upstream_lock as save_upstream, branch_lock as held:
+            if start:
+                new = start[1]
+            else:
+                new = held or (old if stay else resolve(repo, name))
             going_to = new_branch or new
             refuse_unfinished_switch(repo, going_to)
             _refuse_during_merge(repo)
@@ -543,12 +603,17 @@ def switch(repo, cwd, name, create=False, detach=False):
                     head_line = f"{new}\n".encode("utf-8")
                 else:
                     already = new_branch == branch
-                    verb = "Already on" if already else "Switched to branch"
+                    switched = "Switched to a new branch" if start else "Switched to branch"
+                    verb = "Already on" if already else switched
                     messages.append(f"{verb} '{name}'")
                     head_line = f"ref: {HEADS}{new_branch}\n".encode("utf-8")
 
             last = [("HEAD", lambda: write_head(head_line))] if head_line else []
             current, wanted = (entries, {}), (updated_index(index, changes), {})
+            tracking = None
+            if start:  # the config first: a section without its branch does no harm
+                tracking = save_upstream()
+                held(new)  # before the marker, which then may name it
             drop_leftover_merge(repo)  # before HEAD moves, or it would look like a merge
             apply(repo, going_to, changes, index, disk, current, wanted, write_index, last)
-    return messages, kept
+    return messages, kept, tracking

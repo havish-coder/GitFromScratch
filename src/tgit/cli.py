@@ -2,17 +2,19 @@
 
 import argparse
 import errno
+import getpass
 import os
 import sys
 from pathlib import Path
 
-from tgit import __version__
+from tgit import __version__, config
 from tgit.graph import draw
 from tgit.history import (
     NOTHING_TO_COMMIT,
     EmptyMessage,
     NothingToCommit,
     commit,
+    commit_content,
     format_commit,
     merge_bases,
     merge_head,
@@ -22,7 +24,6 @@ from tgit.history import (
 )
 from tgit.index import add, ls_files, quote, read_index
 from tgit.objects import (
-    commit_content,
     hash_object,
     parse_tree,
     read_object,
@@ -32,10 +33,17 @@ from tgit.objects import (
 )
 from tgit.operations import abort_merge, merge, reset
 from tgit.patch import commit_summary, commits_patch, staged_patch, unstaged_patch
+from tgit.remote import clone, fetch, login, pull, push
 from tgit.refs import (
     branches,
+    check_branch_name,
     delete_branch,
+    full_ref,
+    locked_new_branch,
     read_head,
+    remote_branches,
+    remote_refs,
+    remotes,
     resolve,
     set_branch,
     short_hash,
@@ -74,6 +82,83 @@ def _err(text):
 
 def cmd_init(args):
     init(Path.cwd())
+
+
+def cmd_config(args):
+    repo = find_repo(Path.cwd())
+    if args.value is not None:
+        if args.key.lower() not in ("user.name", "user.email"):
+            raise TgitError(f"tgit config sets only user.name and user.email, not '{args.key}'")
+        config.set_values(repo, {args.key: args.value})
+        return
+    value = config.get(repo, args.key)
+    if value is None:
+        return 1
+    _out(value.encode("utf-8") + b"\n")
+
+
+def cmd_remote(args):
+    repo = find_repo(Path.cwd())
+    if args.words:
+        if len(args.words) != 3 or args.words[0] != "add" or args.verbose:
+            raise TgitError("usage: tgit remote [-v], or tgit remote add <name> <url>")
+        config.add_remote(repo, *args.words[1:])
+        return
+    lines = []  # all made first: a refusal prints nothing
+    for name in config.remotes(repo):
+        if args.verbose:
+            lines += _remote_lines(repo, name)
+        else:
+            lines.append(name)
+    _out("".join(line + "\n" for line in lines).encode("utf-8"))
+
+
+def _remote_lines(repo, name):
+    """The lines of `remote -v`. tgit uses one URL for both directions, so it refuses a
+    config that says otherwise instead of showing it wrong."""
+    urls = config.get_all(repo, f"remote.{name}.url")
+    if len(urls) > 1:
+        raise TgitError(f".tgit/config has remote.{name}.url more than once: not supported")
+    if config.get_all(repo, f"remote.{name}.pushurl"):
+        raise TgitError(f".tgit/config has remote.{name}.pushurl: not supported")
+    if not urls:
+        return [f"{name}\t"]  # as Git
+    return [f"{name}\t{urls[0]} (fetch)", f"{name}\t{urls[0]} (push)"]
+
+
+def _ask(address):
+    """Name and password for `login`. The prompts go to stderr, as stdout is for results."""
+    sys.stderr.write(f"Name for {address}: ")
+    sys.stderr.flush()
+    try:
+        return input(), getpass.getpass("Password: ")
+    except EOFError:
+        raise TgitError("no name and password were typed") from None
+
+
+def cmd_login(args):
+    login(args.server, _ask)
+
+
+def cmd_clone(args):
+    clone(args.url, args.folder, Path.cwd(), _err)
+
+
+def cmd_fetch(args):
+    return fetch(find_repo(Path.cwd()), args.remote, args.prune, _err)
+
+
+def cmd_push(args):
+    repo = find_repo(Path.cwd())
+    code, out = push(repo, args.words, args.track, args.force, args.delete, _err)
+    _out(out)
+    return code
+
+
+def cmd_pull(args):
+    code, out = pull(find_repo(Path.cwd()), Path.cwd(), _err)
+    _out(out)
+    return code
 
 
 def cmd_hash_object(args):
@@ -145,7 +230,7 @@ def cmd_commit_tree(args):
             _err(f"error: duplicate parent {parent} ignored")
         else:
             parents.append(parent)
-    content = commit_content(args.tree, parents, args.message[0])
+    content = commit_content(repo, args.tree, parents, args.message[0])
     _out(write_object(repo, "commit", content).encode() + b"\n")
 
 
@@ -230,8 +315,13 @@ def cmd_diff(args):
 def cmd_log(args):
     repo = find_repo(Path.cwd())
     branch, tip = read_head(repo)
-    if args.all:  # every branch in name order, then a detached HEAD
-        tips = [*branches(repo).values(), *([tip] if branch is None else [])]
+    if args.all:  # every ref in the order of the full names, then a detached HEAD
+        if args.commit is not None:
+            raise TgitError("log takes a commit or --all, not both")
+        tips = [*branches(repo).values(), *(oid for _, oid, _ in remote_refs(repo))]
+        tips += [tip] if branch is None else []
+    elif args.commit is not None:
+        tips = [resolve(repo, args.commit)]
     elif tip is None:
         raise TgitError(f"your current branch '{branch}' does not have any commits yet")
     else:
@@ -274,12 +364,17 @@ def cmd_merge_base(args):
 
 def cmd_branch(args):
     repo = find_repo(Path.cwd())
+    if args.remote:
+        if args.delete or args.name is not None:
+            raise TgitError("branch -r only lists the remote branches")
+        lines = [f"  {name} -> {to}" if to else f"  {name}" for name, _, to in remote_refs(repo)]
+        _out("".join(line + "\n" for line in lines).encode("utf-8"))
+        return
     if args.delete:
         _delete_branch(repo, args.name, args.start)
         return
     if args.name is not None:
-        start = "HEAD" if args.start is None else args.start
-        set_branch(repo, args.name, resolve(repo, start), create=True)
+        _create_branch(repo, args.name, "HEAD" if args.start is None else args.start)
         return
     current = read_head(repo)[0]
     lines = ["* (no branch)"] if current is None else []
@@ -287,15 +382,66 @@ def cmd_branch(args):
     _out("".join(line + "\n" for line in lines).encode("utf-8"))
 
 
+def _create_branch(repo, name, start):
+    """Branch `name` at `start`; if that is a remote's branch, `name` follows it."""
+    oid = resolve(repo, start)
+    ref = full_ref(repo, start) or ""
+    if ref.startswith("refs/remotes/"):
+        remote, there = ref.removeprefix("refs/remotes/").split("/", 1)
+        if remote in config.remotes(repo):
+            upstream_lock = config.locked_upstream(repo, name, remote, there)
+            with upstream_lock as save_upstream, locked_new_branch(repo, name) as create:
+                line = save_upstream()
+                create(oid)
+            _out(f"{line}\n".encode("utf-8"))
+            return
+    set_branch(repo, name, oid, create=True)
+
+
+def _upstream_tip(repo, name):
+    """(full ref, commit) of the remote branch that `name` follows, if it is there."""
+    follows = config.upstream(repo, name)
+    if follows is None:
+        return None
+    remote, there = follows
+    if remote not in config.remotes(repo) or remote not in remotes(repo):
+        return None
+    oid = remote_branches(repo, remote).get(there)
+    return None if oid is None else (f"refs/remotes/{remote}/{there}", oid)
+
+
 def _delete_branch(repo, name, extra):
+    """As Git: the upstream, if there, decides whether `name` is merged, else HEAD."""
     if name is None or extra is not None:
         raise TgitError("branch -d takes one branch name")
+    check_branch_name(name)
+    upstream = _upstream_tip(repo, name)  # the config is read before anything is deleted
+    warnings = []
+
+    def reaches(tip, oid):
+        return tip is not None and any(found == oid for found, _ in walk(repo, tip))
 
     def merged(head, oid):
-        return any(found == oid for found, _ in walk(repo, head))
+        if upstream is None:
+            return reaches(head, oid)
+        ref, tip = upstream
+        if not reaches(tip, oid):
+            return False
+        if not reaches(head, oid):
+            warnings.append(
+                f"warning: deleting branch '{name}' that has been merged to\n"
+                f"         '{ref}', but not yet merged to HEAD"
+            )
+        return True
 
     oid = delete_branch(repo, name, merged)
+    for warning in warnings:
+        _err(warning)
     _out(f"Deleted branch {name} (was {short_hash(repo, oid)}).\n".encode("utf-8"))
+    try:  # after: a leftover section does no harm
+        config.drop_section(repo, "branch", name)
+    except TgitError:  # the branch is gone, so as Git: warn, don't fail
+        _err("warning: update of config-file failed")
 
 
 def _shown(path):
@@ -343,10 +489,13 @@ def cmd_status(args):
 
 
 def _switch(name, create, detach=False):
-    messages, kept = switch(find_repo(Path.cwd()), Path.cwd(), name, create, detach)
+    messages, kept, tracking = switch(find_repo(Path.cwd()), Path.cwd(), name, create, detach)
     for message in messages:
         _err(message)
-    _out(b"".join(letter.encode() + b"\t" + quote(path) + b"\n" for letter, path in kept))
+    lines = [letter.encode() + b"\t" + quote(path) + b"\n" for letter, path in kept]
+    if tracking:
+        lines.append(f"{tracking}\n".encode("utf-8"))
+    _out(b"".join(lines))
 
 
 def cmd_switch(args):
@@ -369,6 +518,10 @@ def _build_parser():
 
     subcommand("init", cmd_init, "create .tgit here")
 
+    command = subcommand("config", cmd_config, "read a setting, or set your name and email")
+    command.add_argument("key", metavar="<key>")
+    command.add_argument("value", nargs="?", metavar="<value>")
+
     command = subcommand("hash-object", cmd_hash_object, "print a file's blob hash")
     command.add_argument("-w", dest="write", action="store_true", help="also store it")
     command.add_argument("file")
@@ -379,6 +532,29 @@ def _build_parser():
     what.add_argument("-s", dest="size", action="store_true", help="size")
     what.add_argument("-p", dest="pretty", action="store_true", help="content")
     command.add_argument("hash")
+
+    command = subcommand("remote", cmd_remote, "list the remotes, or add one")
+    command.add_argument("-v", dest="verbose", action="store_true", help="show the URLs")
+    command.add_argument("words", nargs="*", metavar="add <name> <url>")
+
+    command = subcommand("login", cmd_login, "get and keep a token for a server")
+    command.add_argument("server", metavar="<server>")
+
+    command = subcommand("clone", cmd_clone, "copy a repository from a server")
+    command.add_argument("url", metavar="<url>")
+    command.add_argument("folder", nargs="?", metavar="<folder>")
+
+    command = subcommand("fetch", cmd_fetch, "get what a remote has, moving only its labels")
+    command.add_argument("--prune", action="store_true", help="drop labels of deleted ones")
+    command.add_argument("remote", nargs="?", metavar="<remote>")
+
+    command = subcommand("push", cmd_push, "move a branch on the server")
+    command.add_argument("-u", dest="track", action="store_true", help="and follow it")
+    command.add_argument("--force", action="store_true", help="even if work there is lost")
+    command.add_argument("--delete", action="store_true", help="delete it there")
+    command.add_argument("words", nargs="*", metavar="<remote> <branch>")
+
+    subcommand("pull", cmd_pull, "fetch, then merge the upstream branch")
 
     command = subcommand("add", cmd_add, "stage files for the next commit")
     command.add_argument("paths", nargs="*", metavar="<path>")
@@ -427,6 +603,7 @@ def _build_parser():
     command.add_argument("--oneline", action="store_true", help="one line per commit")
     command.add_argument("--graph", action="store_true", help="draw the lines of history")
     command.add_argument("--all", action="store_true", help="every branch, not only HEAD")
+    command.add_argument("commit", nargs="?", metavar="<commit>", help="start here, not at HEAD")
 
     command = subcommand("merge-base", cmd_merge_base, "find where two histories meet")
     command.add_argument("--all", action="store_true", help="every base, not just the first")
@@ -435,6 +612,7 @@ def _build_parser():
 
     command = subcommand("branch", cmd_branch, "list, create or delete branches")
     command.add_argument("-d", dest="delete", action="store_true", help="delete a merged one")
+    command.add_argument("-r", dest="remote", action="store_true", help="list the remote ones")
     command.add_argument("name", nargs="?")
     command.add_argument("start", nargs="?", metavar="<start>")
 

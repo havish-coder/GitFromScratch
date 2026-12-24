@@ -293,3 +293,62 @@ Skipped as a separate step at the user's request. Depth is calibrated during eac
 - A very large file that was almost completely rewritten merges slowly: with about 12,000 changed lines it took more than 100 s. This comes from choice 2 of ADR-013.
 
 **Left out of M4.** Rebase, cherry-pick, squash (M9), `-X ours/theirs`, merging several branches at once, `branch -D`, merging unrelated histories, `merge --continue` and `--no-commit`.
+
+## ADR-015: Server and transfer choices for M5 (2026-12-23, M5 plan)
+
+**Context.** M5 adds the shared copy: the Forge server, and `clone`, `fetch`, `push` and `pull` in tgit. The exact interfaces are in `docs/contracts/m5.md`. The user approved these choices with the plan.
+
+**Decision.**
+1. **Database access:** `psycopg` 3 with SQL written by hand, no ORM (closes the open item in ADR-001). The server is plain blocking code with a connection pool.
+2. **PostgreSQL 18 in Docker on port 5434.** Port 5432 belongs to a PostgreSQL that was installed on this computer before. Our code ignores every `PG*` setting and refuses port 5432.
+3. **Our own transfer format:** a simple stream of loose objects. Only tgit can talk to the server. Packfiles come in M5b.
+4. **Two rules for every transfer.** Labels move last, so a branch never names a commit with missing history. And a branch moves only from the place the sender last saw, checked under a lock.
+5. **`pull` always merges,** like `git pull --no-rebase`.
+6. **Every repo needs a login.** One you may not see answers "not found".
+7. **Login:** `scrypt` for passwords. The server stores only a hash of each token. tgit keeps the token in the user's folder and refuses redirects. The server listens only on `127.0.0.1`.
+8. **Limits:** 100 MiB per push, 50 MiB per object, 100,000 files per checkout.
+9. **The server itself refuses a push that isn't a fast-forward,** unless forced.
+10. **`fetch` keeps** `origin/x` after x is deleted on the server, as Git does. `fetch --prune` removes it. That was planned for later, but without it a new branch `x/y` could never be fetched.
+11. **Names:** `GIT_*` variables win over `tgit config`, as in Git.
+12. **tgit stays standard library only.** The server's packages are an optional group in `pyproject.toml`.
+13. **Files hold objects and branches; PostgreSQL holds people, roles and the push log.** In a push the log row is written first, then the branch moves, then the row is committed.
+
+**Why.**
+- Choice 1: the real queries and transactions stay visible. psycopg's async mode doesn't work with Windows' default event loop.
+- Choice 3: the idea of have and want can be seen without the pack format around it.
+- Choice 4: it makes an interruption at any point harmless, and two people pushing at once can't lose a commit.
+- Choice 9: Git leaves this check to the client by default. Branch protection (M6) needs it on the server.
+- Choice 13: real Git can check the server's repos, and our own tgit code works on them unchanged.
+
+**Trade-off.**
+- Real `git clone` can't be used against our server, so the comparison uses a twin with a local remote.
+- Two stores can disagree: if the last database step of a push fails, the branch has moved without a log row. The branch counts, and the server logs it.
+- A transfer walks the whole history to find what is missing. That is fine at our size.
+
+**Differences from Git** (found while building, 2026-12-24).
+- `pull` refuses before it fetches when HEAD is detached, there is no upstream, or a merge is open. Git fetches first.
+- `push` takes the remote and the branch, or neither. A push that is `[rejected]` exits with 1, as in Git. Every `fatal:` exits with 128, as everywhere in tgit.
+- Only `switch x` creates `x` from `origin/x`; `checkout x` doesn't. There are no "ahead" and "behind" lines.
+- A remote has one URL, the default fetch setting and no `pushurl`. `[include]` and `author.*` in the config are refused.
+- A remote's name can't hold `/` or be `heads`, `refs`, `tags`, `remotes`, or end in `HEAD`. A branch name can't start with `remotes/`.
+- Our server refuses branch names over 200 characters, and upper case in user and repo names.
+- A `pull` that was interrupted while merging finishes with exactly the commit it had started with.
+- `tgit` hides your token or password if a server sends it back as it is, also with invisible control characters in between. It doesn't try to recognise it in disguise: that server knows it anyway.
+- A checkout also has a limit on the total length of all paths, so a huge project with very deep folders (90,000 files, 20 levels) is refused.
+
+**Left out of M5.** SSH, tags, a global config file, shallow clones, webhooks. Web pages, pull requests and branch protection are M6.
+
+## ADR-016: Managers and workers from M5 on (2026-12-23, user instruction)
+
+**Context.** The user wants a team of at least 30 agents in which managers lead workers, with independent tasks running at the same time to save time.
+
+**Decision.**
+- Six managers (research, server, database, client, checking, teaching) lead 26 workers. The role is in `.claude/agents/manager.md`.
+- A manager splits its part, briefs its workers, checks their results and answers for them. The orchestrator owns the plan, the contract between the teams and the report to the user.
+- Teams run at the same time only where neither needs the other's result. Inside a team the order stays: failing tests, code, review.
+- One writer per file. The checking manager reports only to the orchestrator.
+- At most about 8 agents work at once.
+
+**Why.** Once the interfaces are fixed in a contract, the three teams don't have to wait for each other.
+
+**Trade-off.** Clearly more usage than one team. The time saved is limited by the steps that must wait: the contract, joining the parts, and the final checks. A wrong contract costs three teams at once, so it is written and checked first.

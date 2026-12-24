@@ -9,7 +9,10 @@ import os
 import re
 import stat
 import subprocess
+import threading
+import time
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from test_smoke import find_tgit
@@ -348,3 +351,201 @@ def test_installed_tgit_prints_blob_bytes_unchanged(scratch):
         r = subprocess.run([exe, "cat-file", flag, oid], cwd=scratch, capture_output=True, check=False)
         assert r.returncode == 0, r.stderr
         assert r.stdout == expected
+
+
+# --- two writers at once (Windows) --------------------------------------------
+
+
+def fake_placing(monkeypatch, target, place):
+    """Make `os.replace` and `os.rename` onto `target` run place(real, src, dst) instead;
+    every other path goes to the real function. Returns the list of attempts on `target`."""
+    attempts = []
+    wanted = os.path.normcase(os.path.abspath(target))
+    for name in ("replace", "rename"):
+        real = getattr(os, name)
+
+        def fake(src, dst, *args, _real=real, **kwargs):
+            if os.path.normcase(os.path.abspath(dst)) != wanted:
+                return _real(src, dst, *args, **kwargs)
+            attempts.append(src)
+            return place(_real, src, dst)
+
+        monkeypatch.setattr(os, name, fake)
+    return attempts
+
+
+def assert_stored_once(repo, oid, data):
+    from tgit.objects import read_object
+
+    assert stored_files(repo) == [f"{oid[:2]}/{oid[2:]}"]  # no tmp_obj_* left
+    assert read_object(repo, oid) == ("blob", data)
+
+
+@pytest.mark.parametrize("error", [PermissionError, FileExistsError])
+def test_write_object_succeeds_when_another_writer_stored_it_first(repo, monkeypatch, error):
+    from tgit.objects import hash_object, write_object
+
+    data = b"hello\n" * 100
+    oid = hash_object("blob", data)
+    path = object_path(repo, oid)
+    raw = b"blob %d\0" % len(data) + data
+    theirs = zlib.compress(raw, 0)  # the same object, but bytes we would not have written
+    assert theirs != zlib.compress(raw)
+
+    def other_writer_wins(real, src, dst):
+        if not path.exists():
+            path.write_bytes(theirs)
+        raise error(13, "Access is denied", str(dst))
+
+    attempts = fake_placing(monkeypatch, path, other_writer_wins)
+
+    assert write_object(repo, "blob", data) == oid
+    assert attempts
+    assert_stored_once(repo, oid, data)
+    assert path.read_bytes() == theirs
+
+
+def test_write_object_tries_again_while_the_temp_file_is_briefly_held(repo, monkeypatch):
+    from tgit.objects import hash_object, write_object
+
+    data = b"hello\n"
+    oid = hash_object("blob", data)
+    path = object_path(repo, oid)
+    refused = []
+
+    def held_three_times(real, src, dst):
+        if len(refused) < 3:
+            refused.append(src)
+            raise PermissionError(13, "Access is denied", str(src))
+        return real(src, dst)
+
+    attempts = fake_placing(monkeypatch, path, held_three_times)
+
+    assert write_object(repo, "blob", data) == oid
+    assert len(attempts) == 4
+    assert_stored_once(repo, oid, data)
+
+
+def test_write_object_that_stays_refused_is_a_tgit_error_after_retrying(repo, monkeypatch):
+    from tgit.objects import hash_object, write_object
+    from tgit.repo import TgitError
+
+    path = object_path(repo, hash_object("blob", b"hello\n"))
+
+    def always_held(real, src, dst):
+        raise PermissionError(13, "Access is denied", str(src))
+
+    attempts = fake_placing(monkeypatch, path, always_held)
+
+    start = time.monotonic()
+    with pytest.raises(TgitError):
+        write_object(repo, "blob", b"hello\n")
+    assert time.monotonic() - start >= 0.4
+    assert len(attempts) > 1
+    assert stored_files(repo) == []
+    assert not path.exists()
+
+
+def test_threads_storing_the_same_objects_at_once_all_succeed(scratch, repo, git):
+    from tgit.objects import read_object, write_object
+
+    workers = 8
+    blobs = [b"object %d\n" % i + bytes(range(256)) * 256 for i in range(40)]
+    barrier = threading.Barrier(workers)
+
+    def store_all(worker):
+        oids = []
+        for data in blobs:
+            barrier.wait(timeout=10)  # every object is raced for, not only the first
+            try:
+                oid = write_object(repo, "blob", data)
+                if worker % 2:
+                    assert read_object(repo, oid) == ("blob", data)
+            except BaseException:
+                barrier.abort()  # do not leave the others waiting
+                raise
+            oids.append(oid)
+        return oids
+
+    with ThreadPoolExecutor(workers) as pool:
+        futures = [pool.submit(store_all, w) for w in range(workers)]
+    errors = [f.exception() for f in futures if f.exception()]
+    # A BrokenBarrierError only follows from another worker's failure: show that one.
+    real = [e for e in errors if not isinstance(e, threading.BrokenBarrierError)]
+    if errors:
+        raise (real or errors)[0]
+
+    oids = futures[0].result()
+    assert all(f.result() == oids for f in futures)
+    assert stored_files(repo) == sorted(f"{o[:2]}/{o[2:]}" for o in oids)
+    for oid, data in zip(oids, blobs):
+        assert read_object(repo, oid) == ("blob", data)
+    assert git(GIT_DIR, "cat-file", "-p", oids[-1], cwd=scratch) == blobs[-1]
+
+
+# --- bytes after the zlib data, and files cut short ---------------------------
+
+# Each entry turns a good object file into a bad one that still starts the same.
+TRAILING = {
+    "one-byte": lambda good: good + b"x",
+    "newline": lambda good: good + b"\n",
+    "second-stream": lambda good: good + zlib.compress(b"blob 6\0hello\n"),
+}
+CUTS = {
+    "cut-to-nothing": lambda good: b"",
+    "cut-after-2": lambda good: good[:2],
+    "cut-in-half": lambda good: good[: len(good) // 2],
+    "cut-in-checksum": lambda good: good[:-4],
+    "cut-last-byte": lambda good: good[:-1],
+}
+DAMAGE = TRAILING | CUTS
+
+
+@pytest.mark.parametrize("damage", DAMAGE.values(), ids=DAMAGE.keys())
+def test_read_object_refuses_a_file_that_is_not_exactly_one_zlib_stream(repo, damage):
+    from tgit.objects import read_object, write_object
+    from tgit.repo import TgitError
+
+    oid = write_object(repo, "blob", b"hello\n")
+    path = object_path(repo, oid)
+    assert read_object(repo, oid) == ("blob", b"hello\n")  # intact
+    overwrite(path, damage(path.read_bytes()))
+    with pytest.raises(TgitError, match="^corrupt object"):
+        read_object(repo, oid)
+
+
+def test_git_fsck_refuses_the_same_damaged_files(scratch, repo, git):
+    # Not `cat-file -p`: it streams a blob and ignores what follows the zlib data.
+    from tgit.objects import write_object
+
+    oids = {}
+    for name, damage in DAMAGE.items():
+        oids[name] = write_object(repo, "blob", name.encode() + b"\n")
+        path = object_path(repo, oids[name])
+        overwrite(path, damage(path.read_bytes()))
+    fsck = git(GIT_DIR, "fsck", cwd=scratch, check=False)
+    assert fsck.returncode != 0
+    for name, oid in oids.items():
+        assert oid.encode() in fsck.stderr, name
+        if name in TRAILING:
+            assert f"garbage at end of loose object '{oid}'".encode() in fsck.stderr, name
+
+
+def test_git_cat_file_refuses_a_commit_with_bytes_after_it(scratch, repo, git):
+    from tgit.objects import read_object, write_object, write_tree
+    from tgit.repo import TgitError
+
+    person = b"Ada <ada@example.com> 1700000000 +0000\n"
+    tree = write_tree(repo, {}).encode()
+    data = b"tree %s\nauthor %scommitter %s\nm\n" % (tree, person, person)
+    oid = write_object(repo, "commit", data)
+    assert git(GIT_DIR, "cat-file", "-p", oid, cwd=scratch) == data  # intact
+    assert read_object(repo, oid) == ("commit", data)
+
+    path = object_path(repo, oid)
+    overwrite(path, path.read_bytes() + b"x")
+    told = git(GIT_DIR, "cat-file", "-p", oid, cwd=scratch, check=False)
+    assert told.returncode == 128
+    assert b"garbage at end of loose object" in told.stderr
+    with pytest.raises(TgitError, match="^corrupt object"):
+        read_object(repo, oid)

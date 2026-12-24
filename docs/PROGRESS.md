@@ -10,8 +10,8 @@ Status: ⬜ not started · 🔨 in progress · ✅ done (grill passed)
 | M2 | Index, add, commit, refs, HEAD, log, branch, checkout, status | 🔨 built and verified against real Git (482 tests pass, 1 skipped, 4 need the missing `tgit.exe`); explain-back and M2 grill pending |
 | M3 | Myers diff + `diff` | 🔨 built and verified against real Git (634 tests pass, 1 skipped, 4 need the missing `tgit.exe`); explain-back and M3 grill pending |
 | M4 | Merge base, fast-forward, three-way merge, conflicts | 🔨 built and verified against real Git (1,482 tests pass, 1 skipped, 4 need the missing `tgit.exe`); M4 grill pending |
-| — | **Before M5:** check that the Docker daemon is running (PostgreSQL needs it) | ⬜ |
-| M5 | Forge server (FastAPI + PostgreSQL) + clone/fetch/push, loose-object protocol | ⬜ |
+| — | **Before M5:** check that the Docker daemon is running (PostgreSQL needs it) | ✅ |
+| M5 | Forge server (FastAPI + PostgreSQL) + clone/fetch/push, loose-object protocol | 🔨 built and checked against real Git and a real PostgreSQL; M5 grill pending |
 | M5b | Packfiles and delta compression (moved into v1 by ADR-004) | ⬜ |
 | M6 | Simple UI: browse repos, PRs, reviews, mergeability, branch protection | ⬜ |
 | M7 | Workflow engine: YAML subset (ADR-005), triggers, queue, Docker runner, logs, status checks | ⬜ |
@@ -20,10 +20,41 @@ Status: ⬜ not started · 🔨 in progress · ✅ done (grill passed)
 
 ## Decisions to confirm later
 
-- ADR-001 open items: M5 PostgreSQL driver and plain SQL versus an ORM; M6 UI templating.
+- ADR-001 open item: M6 UI templating.
 - ADR-005: confirm the YAML subset at M7 planning.
 - ADR-006 (environments): decide at M8 planning.
 - ADR-007 (demo project): decide at M7 planning.
+
+## M5: where it stands (2026-12-24)
+
+Contract: `docs/contracts/m5.md`. Notes: `docs/learning/10` to `12`. For the second member: `HANDOVER.md`.
+
+- **On a real PostgreSQL 18:** the database and API tests pass, and so does the P1/P2/P3 story (`tests/test_story.py`): A is accepted, B is refused, conflicts and is fixed, C merges cleanly.
+- **Four independent checks** (2026-12-24, on a frozen copy). They found five faults, all fixed, each with a test:
+  - a push whose branch had moved was reported as failed when another program held `HEAD.lock` open, and the repo stayed blocked;
+  - new branches `X/one` and `x/two` pushed together: both accepted, one under a wrong name;
+  - listing the branches failed while `a` was replaced by `a/b`;
+  - a branch named `head` made a repo impossible to clone;
+  - two clones into the same folder could delete each other's work.
+- **Found clean by the checks:** about 230 random sequences against real Git, the only differences in results being ones where Git's side of the test had failed; several hundred kills, full-disk and cut-connection points in `clone`, `fetch`, `push` and `pull`; 1,436 requests with every role; hostile names, objects and servers; thousands of simultaneous pushes, no accepted commit lost.
+- **Not finished in the checks:** kill points in `clone`, `fetch --prune`, `login` and `remote add` were only partly run. After the fixes, the reproductions of the first three faults were repeated, but the full checks were not.
+- **Still owed for M5:** the two predictions (what `fetch` changes; the second of two pushes) and the M5 grill.
+- **Port 8000** may be used by another project, so start the server with `--port 8010`.
+
+**Known gaps of M5**
+- `receive` stores commits that parse but that `git fsck` complains about (no name, odd dates).
+- About 500 connections open at once stop the server until it is restarted (Windows' `select`).
+- Expired tokens are never deleted from the table. A killed test run leaves its `test_*` database.
+- Many log-ins or pushes at once can get 503 (10 database connections; at most 4 password hashes at a time).
+- The insert into `pushes` waits as long as another session locks that table. Our server never locks it.
+- 200,000 tiny objects with an unknown target cost the server about 100 seconds. It needs a write role.
+- Fetching 1,000 new branches takes minutes on Windows (one file change each).
+- `remote add` accepts and stores a URL with a token typed into it. The URL doesn't work afterwards.
+- If the server is killed between moving a branch and saving the log row, the branch counts and the row is missing.
+- After a hard kill, leftover `*.lock` files must be deleted by hand, as in Git. A killed clone leaves its folder.
+- `branch -r`, `switch` and `status` print some invisible characters in branch names as they are.
+- The token travels unencrypted, except to an `https://` address.
+- Big first transfers are slow on this computer (5,000 commits: about 5 minutes), probably because the antivirus checks each new file.
 
 ## Notes for upcoming plans
 

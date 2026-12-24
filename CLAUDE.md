@@ -4,6 +4,10 @@ A from-scratch learning clone of Git + GitHub + Actions + CD. The full brief, wo
 
 @docs/BRIEF.md
 
+> **Two members work on this repo.** Read `HANDOVER.md` first: who owns which files, and the rules for branches and pull requests.
+>
+> **Commits and pull requests carry no Claude lines:** no `Co-Authored-By: Claude`, no "Generated with Claude Code".
+
 > **Kickoff grill is complete** (ADR-001 to 007 in `docs/DECISIONS.md`). Ignore the brief's closing "Start now" line. Resume from the current milestone in `docs/PROGRESS.md`.
 
 > **Agent team (ADR-008, overrides brief rule 7).** The main session is the **orchestrator**: it plans, splits each milestone into tasks, and assigns them to worker agents (coder, tester, researcher, code manager, verifier, and more as needed). It then integrates their results and reports to the user. Plan mode, the user's "go", tests-first and the grills stay the same.
@@ -18,6 +22,7 @@ A from-scratch learning clone of Git + GitHub + Actions + CD. The full brief, wo
 | `tester` | sonnet | `tests/`: failing tests first, oracle-based | `src/` |
 | `coder` | sonnet | `src/`: the smallest code that passes, plus a "why" for the explain-back | `tests/` |
 | `verifier` | opus | independent PASS/FAIL against the plan and the oracle, tries to break the work | any project file |
+| `manager` | opus | from M5: leads one part of a milestone and its workers, answers for the part (ADR-016) | the contract, other teams' files |
 | `code-manager` | haiku | `docs/`, `CLAUDE.md`, `pyproject.toml`, git hygiene, commits only on the user's ask | `src/`, `tests/` |
 
 **Standard flow per mechanism:** researcher → (user predicts and observes) → explainer (guidance brief) → tester (red) → coder (green) → verifier (PASS) → code-manager (notes) → explainer explains to the user → orchestrator grills.
@@ -26,7 +31,7 @@ Only one writer per set of files at a time. The orchestrator owns the plan, the 
 
 ## Current milestone
 
-**M4: merge base, fast-forward, three-way merge, conflicts**. M5 needs its own plan and the user's "go". The M2, M3 and M4 grills are still owed. The M0 and M1 grills ended early at the user's request. Their revisit items are in `docs/PROGRESS.md`. See `docs/PROGRESS.md` for status and `docs/DECISIONS.md` for every design decision (ADRs).
+**M5: Forge server, `clone`, `fetch`, `push`, `pull`**. The interfaces are in `docs/contracts/m5.md`; only the orchestrator changes them. The M2, M3 and M4 grills are still owed. The M0 and M1 grills ended early at the user's request. Their revisit items are in `docs/PROGRESS.md`. See `docs/PROGRESS.md` for status and `docs/DECISIONS.md` for every design decision (ADRs).
 
 ## Stack (ADR-001)
 
@@ -42,7 +47,9 @@ Only one writer per set of files at a time. The orchestrator owns the plan, the 
 ```powershell
 py -3.13 -m venv .venv
 .\.venv\Scripts\python -m ensurepip --upgrade   # this machine's venvs come without pip
-.\.venv\Scripts\python -m pip install -e ".[dev]"
+.\.venv\Scripts\python -m pip install -e ".[dev,server]"
+.\.venv\Scripts\python -m forge setup           # once: writes .env
+docker compose up -d --wait                       # our PostgreSQL, port 5434
 .\.venv\Scripts\python -m pytest -q
 .\.venv\Scripts\tgit --version
 ```
@@ -51,7 +58,8 @@ py -3.13 -m venv .venv
 
 - `src/tgit/`: the `tgit` package. The `tgit` command maps to `tgit.cli:main`.
 - `tests/`: pytest. `conftest.py` has the `scratch` fixture and the `git` fixture (the isolated real-Git oracle, `run_git`; always pass `cwd=scratch`).
-- `docs/`: BRIEF, DECISIONS (ADRs), PROGRESS, and `learning/NN-<topic>.md` notes.
+- `src/forge/`: the Forge server (from M5).
+- `docs/`: BRIEF, DECISIONS (ADRs), PROGRESS, `contracts/` (interfaces between teams), and `learning/NN-<topic>.md` notes.
 
 ## Windows rules (must follow)
 

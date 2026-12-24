@@ -9,6 +9,7 @@ the first file removed, so a merge is "in progress" only while its index is comp
 
 from tgit.diff import is_binary
 from tgit.history import (
+    commit_content,
     MERGE_FILES,
     EmptyMessage,
     clean_message,
@@ -19,9 +20,9 @@ from tgit.history import (
 )
 from tgit.index import check_paths, quote, read_index, read_stages
 from tgit.merge import merge_files
-from tgit.objects import commit_content, read_object, require, write_object, write_tree
+from tgit.objects import read_object, require, write_object, write_tree
 from tgit.patch import change_summary
-from tgit.refs import branches, locked_tip, resolve, short_hash
+from tgit.refs import branches, full_ref, locked_tip, resolve, short_hash
 from tgit.repo import TgitError, locked, refuse_unfinished_switch, unfinished_switch
 from tgit.worktree import (
     apply,
@@ -66,15 +67,20 @@ def _add_gone(changes, leaving, disk):
 # --- merge ---------------------------------------------------------------------
 
 
-def merge(repo, cwd, name, message=None, no_ff=False):
+def merge(repo, cwd, name, message=None, no_ff=False, pull=None):
     """Merge commit `name` into HEAD; return (exit code, stdout).
 
     Running it again after it stopped halfway finishes it: files already done are adopted,
     and steps already done are left out.
+
+    `pull` is given by `tgit pull`: the default message. The command that finishes it is then
+    `pull <hash>`, and an unborn branch takes the commit over, as a fast-forward from nothing.
     """
     repo, here = current_folder(repo, cwd)
     # --no-ff is part of the command that finishes it: without it, a re-run could fast-forward.
     command = f"merge --no-ff {name}" if no_ff else f"merge {name}"
+    if pull is not None:
+        command = f"pull {name}"
     if message is not None:
         message = clean_message(message)
         if not message:
@@ -82,14 +88,14 @@ def merge(repo, cwd, name, message=None, no_ff=False):
     with locked(repo / "index") as write_index, locked_tip(repo) as (branch, ours, move):
         refuse_unfinished_switch(repo, command)
         unfinished = unfinished_switch(repo) is not None
-        if ours is None:
+        if ours is None and pull is None:
             raise TgitError(f"cannot merge: '{branch}' has no commits yet")
         waiting = merge_head(repo)
         if waiting is not None and not unfinished:
             _refuse_second_merge(repo)
         theirs = resolve(repo, name)
 
-        bases = merge_bases(repo, ours, theirs)
+        bases = [None] if ours is None else merge_bases(repo, ours, theirs)
         if not bases:
             raise TgitError("refusing to merge unrelated histories")
         if len(bases) > 1:
@@ -110,8 +116,10 @@ def merge(repo, cwd, name, message=None, no_ff=False):
             changes = plan(head, target, index, disk, here, unfinished, "merging")
             check_disk(repo, index, changes, disk, unfinished, "merging")
             note = " (no commit created; -m option ignored)" if message else ""
-            out = f"Updating {short_hash(repo, ours)}..{short_hash(repo, theirs)}\n"
-            out = f"{out}Fast-forward{note}\n".encode() + change_summary(repo, head, target)
+            out = b""  # as Git, nothing for an unborn branch
+            if ours is not None:
+                out = f"Updating {short_hash(repo, ours)}..{short_hash(repo, theirs)}\n"
+                out = f"{out}Fast-forward{note}\n".encode() + change_summary(repo, head, target)
             wanted = (updated_index(index, changes), {})
             last = [("the branch", lambda: move(theirs))]
             apply(repo, command, changes, index, disk, (entries, {}), wanted, write_index, last)
@@ -149,7 +157,7 @@ def merge(repo, cwd, name, message=None, no_ff=False):
             check_disk(repo, index, changes, disk, unfinished, "merging")
 
         if message is None:
-            message = _default_message(repo, name, branch)
+            message = pull or _default_message(repo, name, branch)
         out = _merge_report(repo, merged, name)
         if merged.conflicts:
             code = 1
@@ -165,7 +173,7 @@ def merge(repo, cwd, name, message=None, no_ff=False):
             code = 0
             # Made before the first file changes, so that a missing identity is found first.
             tree = write_tree(repo, merged.files)
-            content = commit_content(tree, [ours, theirs], message)
+            content = commit_content(repo, tree, [ours, theirs], message)
             made = write_object(repo, "commit", content)
             out += b"Merge made.\n" + change_summary(repo, head, merged.files)
             last = [("the branch", lambda: move(made))]
@@ -195,7 +203,12 @@ def _write(repo, name, text):
 
 
 def _default_message(repo, name, branch):
-    what = "branch" if name in branches(repo) else "commit"
+    if name in branches(repo):
+        what = "branch"
+    elif (full_ref(repo, name) or "").startswith("refs/remotes/"):
+        what = "remote-tracking branch"
+    else:
+        what = "commit"
     into = "" if branch in ("main", "master") else f" into {branch or 'HEAD'}"
     return f"Merge {what} '{name}'{into}\n"
 

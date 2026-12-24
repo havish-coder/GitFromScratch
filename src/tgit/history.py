@@ -5,13 +5,16 @@ Each commit names its parents, so history is a graph without cycles, read backwa
 
 import heapq
 import itertools
+import os
 import re
+import time
 import unicodedata
 from collections import Counter, namedtuple
 from datetime import datetime, timedelta
 
+from tgit import config
 from tgit.index import read_index
-from tgit.objects import commit_content, read_object, write_object, write_tree
+from tgit.objects import format_offset, read_object, write_object, write_tree
 from tgit.refs import FULL_HASH, locked_tip, read_head
 from tgit.repo import TgitError, locked, read_file, refuse_unfinished_switch, retried
 
@@ -23,10 +26,17 @@ PERSON = re.compile("([^<>]*)<([^<>]*)> ([0-9]+) ([+-][0-9]{4})")  # name, email
 DAYS = "Mon Tue Wed Thu Fri Sat Sun".split()
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 # The start of a commit, in the only order accepted; other headers may follow.
+# The repeats keep no way back, and the rest is one match: a long header costs no memory per line.
 HEADER = re.compile(
-    f"tree ({FULL_HASH})\n((?:parent {FULL_HASH}\n)*)"
-    "author ([^\n]*)\ncommitter ([^\n]*)((?:\n[^\n]*)*)"
+    f"tree ({FULL_HASH})\n((?:parent {FULL_HASH}\n)*+)"
+    "author ([^\n]*)\ncommitter ([^\n]*)((?s:\n.*)?)"
 )
+# A header line whose key, the text before its first space, is one of these.
+RESERVED = re.compile("\n(?:tree|parent|author|committer)(?:[ \n]|\\Z)")
+ENCODING = re.compile("\nencoding(?:[ \n]|\\Z)")
+# Git trims these from both ends of a name or email before hashing: control
+# characters, space and some punctuation.
+IDENTITY_TRIM = "".join(map(chr, range(1, 33))) + "\"',:;<>\\"
 LAST_DATE = 32536850399  # Git prints something else after this second
 GIVE_UP = "To give up the merge: `tgit reset --hard HEAD`"
 NOTHING_TO_COMMIT = "nothing to commit: no changes are staged"
@@ -66,10 +76,15 @@ def subject(message):
 
 
 def read_commit(repo, oid):
-    """Parse a stored commit: one tree, its parents, one author, one committer, in order."""
     kind, data = read_object(repo, oid)
     if kind != "commit":
         raise TgitError(f"{oid} is a {kind}, not a commit")
+    return parse_commit(oid, data)
+
+
+def parse_commit(oid, data):
+    """The Commit in `data`: one tree, its parents, one author, one committer, in order.
+    `oid` is only for the error messages."""
     text = data.decode("utf-8")
     if "\0" in text:  # Git would stop printing there
         raise TgitError(f"unsupported commit {oid}: NUL byte")
@@ -78,11 +93,10 @@ def read_commit(repo, oid):
     if not found:
         raise TgitError(f"corrupt commit {oid}")
     tree, parent_lines, author, committer, others = found.groups()
-    # A continuation line starts with a space, so its key is empty.
-    keys = {line.partition(" ")[0] for line in others.split("\n")}
-    if keys & {"tree", "parent", "author", "committer"}:
+    # `others` is empty or starts with "\n"; a continuation line starts with a space.
+    if RESERVED.search(others):
         raise TgitError(f"corrupt commit {oid}")
-    if "encoding" in keys:
+    if ENCODING.search(others):
         raise TgitError(f"unsupported commit {oid}: encoding header")
     author, committer = PERSON.fullmatch(author), PERSON.fullmatch(committer)
     if not author or not committer:
@@ -263,6 +277,77 @@ def format_commit(oid, commit, short_parents):
     return ("\n".join(lines).rstrip(BLANKS) + "\n").encode("utf-8")
 
 
+# --- a new commit's bytes ------------------------------------------------------
+
+
+def _check_date(variable, date):
+    """Git rewrites some dates before hashing (it even swaps "-0001" for the local zone).
+
+    Only the form Git keeps unchanged is accepted.
+    """
+    match = re.fullmatch("(?:0|[1-9][0-9]{0,11}) [+-]([0-9]{2})([0-5][0-9])", date)
+    if not match or int(match[1]) * 60 + int(match[2]) > 14 * 60 or date.endswith(("-0000", "-0001")):
+        raise TgitError(
+            f"{variable} must be '<seconds> <+hhmm or -hhmm>' "
+            f"(like '1700000000 +0530', at most 14 hours), got: {date}"
+        )
+
+
+def _person(repo, role):
+    """The "Name <email> seconds zone" text for AUTHOR or COMMITTER.
+
+    Each of name and email comes from GIT_<role>_<field> if that is set (even if empty),
+    else from the config's user.<field>. Git would prefer author.* or committer.* there;
+    tgit refuses those instead of making a commit with another hash than Git's.
+    """
+    values = []
+    for field in ("name", "email"):
+        source = f"GIT_{role}_{field.upper()}"
+        value = os.environ.get(source)
+        if value is None:
+            key = f"{role.lower()}.{field}"
+            if config.get(repo, key) is not None:
+                raise TgitError(f"{key} in .tgit/config is not supported: remove it")
+            value = config.get(repo, f"user.{field}")
+            if value is None:
+                raise TgitError(
+                    f"{role.lower()} {field} is unknown: "
+                    f"run `tgit config user.{field} <{field}>` or set {source}"
+                )
+            source = f"user.{field}"
+        # Git tidies identity before hashing; skipping that would change the hash.
+        value = value.strip(IDENTITY_TRIM)
+        if not value:
+            raise TgitError(f"{source} is empty")
+        if any(c in value for c in "<>\n"):  # these would break the line's structure
+            raise TgitError(f"{source} must not contain <, > or a newline")
+        values.append(value)
+
+    date = os.environ.get(f"GIT_{role}_DATE")
+    if date is None:
+        date = _now()
+    else:
+        _check_date(f"GIT_{role}_DATE", date)
+    return f"{values[0]} <{values[1]}> {date}"
+
+
+def _now():
+    seconds = int(time.time())
+    offset = datetime.fromtimestamp(seconds).astimezone().utcoffset()
+    minutes = int(offset.total_seconds()) // 60
+    return f"{seconds} {format_offset(minutes)}"
+
+
+def commit_content(repo, tree, parents, message):
+    """Header lines, a blank line, then the message ending in one newline unless empty."""
+    lines = [f"tree {tree}"]
+    lines += [f"parent {parent}" for parent in parents]
+    lines += [f"author {_person(repo, 'AUTHOR')}", f"committer {_person(repo, 'COMMITTER')}"]
+    if message and not message.endswith("\n"):
+        message += "\n"
+    return ("\n".join(lines) + "\n\n" + message).encode("utf-8")
+
+
 # --- commit --------------------------------------------------------------------
 
 
@@ -287,7 +372,7 @@ def commit(repo, message):
             tree = write_tree(repo, files)
             message = clean_message(_merge_message(repo) if message is None else message)
             parents = [oid for oid in (parent, theirs) if oid]
-            content = commit_content(tree, parents, message)  # checks the identity
+            content = commit_content(repo, tree, parents, message)  # checks the identity
             if theirs:  # a merge commit records the merge, even with nothing changed
                 unchanged = False
             elif parent:

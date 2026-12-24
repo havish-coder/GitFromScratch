@@ -2,12 +2,19 @@
 
 import os
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
+
+
+UNLOCK_WAIT = 5  # seconds to try to remove a lock that another program holds open
 
 
 class TgitError(Exception):
     """An expected failure: the CLI prints it as `fatal: ...` with no traceback."""
+
+
+class Busy(TgitError):
+    """Someone else holds a lock that is needed."""
 
 
 def init(folder):
@@ -41,20 +48,39 @@ def lock_path(path):
     return path.with_name(path.name + ".lock")
 
 
+def _create_lock(path, lock, wait):
+    """Create `lock`, which must not exist yet, and its folder; return the open file."""
+    deadline = time.monotonic() + wait
+    lost = 0  # times the folder could not be made, or was gone again before the lock
+    while True:
+        try:
+            # Windows denies both for a moment while an older folder or lock is going away.
+            retried(lambda: path.parent.mkdir(parents=True, exist_ok=True), path.parent)
+            try:  # only here does FileExistsError mean that another holds the lock
+                return retried(lambda: open(lock, "xb"), lock)
+            except FileExistsError:
+                if time.monotonic() >= deadline:
+                    raise Busy(f"{lock} exists: delete it if no tgit or git is running") from None
+                lost = 0
+        except (FileExistsError, FileNotFoundError, NotADirectoryError):
+            # Another process removed the empty folder (try again), or a file is where a
+            # folder must be (which stays so).
+            lost += 1
+            if lost == 50:
+                raise TgitError(f"cannot create {lock}: is a file in the way?") from None
+        time.sleep(0.01)
+
+
 @contextmanager
-def locked(path):
+def locked(path, wait=0):
     """Hold <path>.lock for the block, which may call replace(data) once to set `path`.
 
     Only one process can create the lock, and the rename is all or nothing, so `path` is
     always the whole old or the whole new file. Without the call, `path` is unchanged.
+    If the lock is still another's after `wait` seconds, Busy is raised.
     """
     lock = lock_path(path)
-    # Windows denies both for a moment while an older folder or lock is going away.
-    retried(lambda: path.parent.mkdir(parents=True, exist_ok=True), path.parent)
-    try:  # not part of the `try` below: never delete another's lock
-        file = retried(lambda: open(lock, "xb"), lock)
-    except FileExistsError:
-        raise TgitError(f"{lock} exists: delete it if no tgit or git is running") from None
+    file = _create_lock(path, lock, wait)  # before the `try`: never delete another's lock
     mine = os.stat(lock)
     renamed = False
 
@@ -62,10 +88,20 @@ def locked(path):
         nonlocal renamed
         with file:
             file.write(data)
-        if path.is_dir():  # left empty by an old branch such as <name>/x
-            path.rmdir()
-        retried(lambda: os.replace(lock, path), path)
+        retried(rename, path)
         renamed = True
+
+    def rename():
+        if path.is_dir():  # left empty by an old branch such as <name>/x
+            try:
+                path.rmdir()
+            except OSError:  # someone is just creating <name>/x
+                raise TgitError(f"cannot write {path}: it is a folder in use") from None
+        os.replace(lock, path)
+
+    def unlock():
+        if not renamed and lock.exists() and os.path.samestat(os.stat(lock), mine):
+            os.unlink(lock)
 
     try:
         yield replace
@@ -73,14 +109,16 @@ def locked(path):
         file.close()
         # After the rename, a lock of this name is someone else's. Ctrl-C can land between
         # the rename and `renamed = True`, so make sure it is the file made above.
-        if not renamed and lock.exists() and os.path.samestat(os.stat(lock), mine):
-            os.unlink(lock)
+        # If it can't be removed, the block's own result still counts: raising here would
+        # report a branch that has moved as a failure. The next command names the lock.
+        with suppress(TgitError, FileNotFoundError):
+            retried(unlock, lock, UNLOCK_WAIT)
 
 
-def retried(action, path):
-    """action(), tried again for half a second while Windows denies access to `path`: most
+def retried(action, path, wait=0.5):
+    """action(), tried again for `wait` seconds while Windows denies access to `path`: most
     often another program holds it open for a moment."""
-    deadline = time.monotonic() + 0.5
+    deadline = time.monotonic() + wait
     while True:
         try:
             return action()
@@ -124,6 +162,8 @@ def unfinished_text(marker):
     words = marker.split()
     if words[:1] == ["merge"] and len(words) > 1:
         what = "merge abort" if words[1] == "--abort" else f"merge of {words[-1]}"
+    elif words[:1] == ["pull"] and len(words) > 1:
+        return f"pull of {words[1]} stopped halfway: finish it with `tgit pull`"
     elif words[:1] == ["reset"] and len(words) > 1:
         what = f"reset to {words[-1]}"
     else:

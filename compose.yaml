@@ -1,0 +1,24 @@
+# The Forge's PostgreSQL. Start it with `docker compose up -d`.
+# Without a name, Compose uses the folder's: a renamed folder would start an empty volume.
+name: tinyforge
+
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: tinyforge
+      POSTGRES_DB: tinyforge
+      POSTGRES_PASSWORD: "${FORGE_DB_PASSWORD:?run python -m forge setup first}"
+    ports:
+      - "127.0.0.1:5434:5432"  # this computer only; 5432 here belongs to another PostgreSQL
+    volumes:
+      - pgdata:/var/lib/postgresql  # the data outlives the container
+    healthcheck:
+      # -h: the first start runs a temporary server on a socket only, which must not count.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "tinyforge", "-d", "tinyforge"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  pgdata:

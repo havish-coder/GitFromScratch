@@ -9,11 +9,14 @@ import os
 import random
 import subprocess
 import sys
+import tracemalloc
 
 import pytest
 
 from conftest import PINNED
 from tgit.cli import main
+from tgit.history import Commit, Person, parse_commit
+from tgit.repo import TgitError
 
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 FORMATS = [(), ("--oneline",)]
@@ -338,3 +341,90 @@ def test_log_stops_quietly_when_the_reader_closes_the_pipe(repo, git):
         process.stderr.close()
     assert err == b""
     assert code != 0
+
+
+# --- the other headers: what is accepted --------------------------------------
+
+OID = "a" * 40  # parse_commit only puts it in its error messages
+PEOPLE = [
+    Person("Ada <ada@example.com>", 1700000000, "+0000"),
+    Person("Bob <bob@example.com>", 1700000000, "+0000"),
+]
+# Where the line under test goes among the other headers, which follow the committer.
+PLACES = {"first": "{}\nx y\n", "last": "x y\n{}\n", "only": "{}\n"}
+
+
+def parsed(others):
+    return parse_commit(OID, f"{TREE}{AUTHOR}{COMMITTER}{others}\nm\n".encode())
+
+
+@pytest.mark.parametrize("place", PLACES.values(), ids=PLACES.keys())
+@pytest.mark.parametrize("key", ["tree", "parent", "author", "committer", "encoding"])
+@pytest.mark.parametrize("value", [" v", ""], ids=["spaced", "bare"])
+def test_parse_commit_refuses_a_reserved_key_among_the_other_headers(value, key, place):
+    """tgit rule."""
+    with pytest.raises(TgitError) as raised:
+        parsed(place.format(key + value))
+    if key == "encoding":
+        assert str(raised.value) == f"unsupported commit {OID}: encoding header"
+    else:
+        assert str(raised.value) == f"corrupt commit {OID}"
+
+
+@pytest.mark.parametrize(
+    "others",
+    [
+        "authors x\n",
+        "treeish\n",
+        "encodings\n",
+        " author x\n",
+        " encoding x\n",
+        "gpgsig a\n b\n \n c\n",
+        "author\tx\n",  # only a space ends a key
+        "encoding\r\n",
+    ],
+    ids=["authors", "treeish", "encodings", "continued-author", "continued-encoding",
+         "gpgsig", "tab-after-author", "cr-after-encoding"],
+)
+def test_parse_commit_accepts_a_line_that_only_looks_reserved(others):
+    """tgit rule."""
+    assert parsed(others) == Commit(EMPTY_TREE, [], *PEOPLE, "m\n")
+
+
+# --- memory: a few copies of the data, not an object for every line ------------
+
+LINES = 500_000
+PARENTS = 100_000
+
+
+def peak_of_parsing(data):
+    """(Commit, the most memory in bytes that parse_commit held at once)."""
+    assert not tracemalloc.is_tracing()
+    tracemalloc.start()
+    try:
+        commit = parse_commit(OID, data)
+        return commit, tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+
+
+@pytest.mark.parametrize(
+    "others, message",
+    [("x\n" * LINES, "m\n"), (" x\n" * LINES, "m\n"), ("", "x\n" * LINES)],
+    ids=["junk-headers", "continuation-lines", "message-lines"],
+)
+def test_parse_commit_memory_stays_a_few_times_the_data(others, message):
+    data = f"{TREE}{AUTHOR}{COMMITTER}{others}\n{message}".encode()
+    commit, peak = peak_of_parsing(data)
+    assert commit == Commit(EMPTY_TREE, [], *PEOPLE, message)
+    assert peak <= 6 * len(data) + 1_000_000, f"{peak / len(data):.0f} times the data"
+
+
+def test_parse_commit_memory_per_parent_is_bounded():
+    parent = "2" * 40
+    data = f"{TREE}{f'parent {parent}{chr(10)}' * PARENTS}{AUTHOR}{COMMITTER}\nm\n".encode()
+    commit, peak = peak_of_parsing(data)
+    assert commit == Commit(EMPTY_TREE, [parent] * PARENTS, *PEOPLE, "m\n")
+    # As above, plus room for each parent's kept 40-character string and its list slot.
+    limit = 6 * len(data) + 1_000_000 + 120 * PARENTS
+    assert peak <= limit, f"{peak / PARENTS:.0f} bytes per parent"
