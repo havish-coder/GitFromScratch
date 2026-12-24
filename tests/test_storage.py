@@ -458,7 +458,7 @@ def test_head_lock_held_too_long_is_busy_inside_record(filled, monkeypatch):
         started = time.monotonic()
         with pytest.raises(refs.Busy):
             filled.push("main", filled.c1, filled.c2, record=record)
-        assert time.monotonic() - started < 3
+        assert time.monotonic() - started < 4.5  # it didn't wait the usual 5 seconds
     assert isinstance(record.error, refs.Busy)
     assert record.seen == [filled.c1]
     assert filled.branches()["main"] == filled.c1

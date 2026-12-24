@@ -113,7 +113,7 @@ def start(job, errors):
     return thread
 
 
-def finish(threads, timeout=12):
+def finish(threads, timeout=60):  # long: a busy disk takes up to a second for a move
     deadline = time.monotonic() + timeout
     for thread in threads:
         thread.join(max(0, deadline - time.monotonic()))
@@ -430,7 +430,7 @@ def test_eight_threads_lose_no_update(store):
         def job():
             gate.wait()
             for turn in range(3):
-                with refs.hold_branch(store.dir, "main", wait=10) as (current, move):
+                with refs.hold_branch(store.dir, "main", wait=60) as (current, move):
                     new = commit(store.dir, store.tree, current, f"{number}.{turn}")
                     move(new)
                     made.append(new)

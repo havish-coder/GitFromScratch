@@ -133,16 +133,7 @@ def _list_refs(top):
             name = path.relative_to(top).as_posix()
             if file.endswith(".lock") or name == "HEAD":  # a remote's HEAD is no branch
                 continue
-
-            def read():
-                try:
-                    return path.read_bytes()
-                except PermissionError:  # Windows' answer for a folder, too
-                    if path.is_dir():  # `a` was deleted and `a/b` made since the listing
-                        raise IsADirectoryError(path) from None
-                    raise
-
-            match = re.fullmatch(b"(%s)\n" % FULL_HASH.encode(), retried(read, path))
+            match = re.fullmatch(b"(%s)\n" % FULL_HASH.encode(), read_file(path))
             if not match:
                 raise TgitError(f"bad ref file: {path}")
             found[name] = match[1].decode()

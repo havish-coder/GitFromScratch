@@ -131,8 +131,18 @@ def retried(action, path, wait=0.5):
 
 
 def read_file(path):
-    """The bytes of a file that another process may be replacing right now."""
-    return retried(path.read_bytes, path)
+    """The bytes of a file that another process may be replacing right now, perhaps by a
+    folder: IsADirectoryError."""
+
+    def read():
+        try:
+            return path.read_bytes()
+        except PermissionError:  # Windows' answer for a folder, too
+            if path.is_dir():
+                raise IsADirectoryError(f"{path} is a folder") from None
+            raise
+
+    return retried(read, path)
 
 
 # --- an unfinished command -----------------------------------------------------

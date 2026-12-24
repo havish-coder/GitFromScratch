@@ -224,7 +224,9 @@ class Server:
             return TgitError(f"repository '{self.url}' not found")
         if status == 409:
             return Refused(reason, text)
-        if status in (403, 413, 422, 503):
+        if status == 503:
+            return TgitError(text if "try again" in text else f"{text} (try again)")
+        if status in (403, 413, 422):
             return TgitError(text)
         return TgitError(f"the server answered {status}: {text}")
 

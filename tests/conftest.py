@@ -39,6 +39,7 @@ def run_git(*args, cwd, input=None, env=None, check=True):
     """
     full_env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
     full_env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, **PINNED)
+    full_env["GIT_PROGRESS_DELAY"] = "3600"  # a slow computer makes Git print "Updating files"
     full_env.update(env or {})
     result = subprocess.run(
         ["git", "-c", "core.autocrlf=false", "-c", "init.defaultBranch=main", *args],
