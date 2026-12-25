@@ -237,6 +237,8 @@ pre { margin: 0; padding: 14px 16px; overflow-x: auto; background: var(--panel);
   .wrap { padding-left: 16px; padding-right: 16px; }
   h1 { font-size: 28px; }
   .history .hash { display: none; }  /* the title links to the same commit */
+  .history { overflow-x: auto; }  /* many lanes: the list scrolls, the titles stay readable */
+  .history-text { min-width: 200px; }
   .big { font-size: 30px; }
   .files { min-width: 0; }  /* name and commit fit without the time */
   .files td.when { display: none; }
