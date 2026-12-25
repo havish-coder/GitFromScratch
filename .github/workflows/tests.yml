@@ -1,0 +1,80 @@
+# Every test, on every push and every pull request. The reasons are in ADR-030.
+name: tests
+
+on:
+  push:          # tests the branch as it is
+  pull_request:  # tests the branch merged with main
+
+permissions:
+  contents: read
+
+# A newer push to the same branch makes the older run pointless. On main every commit counts.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  part:
+    name: part ${{ matrix.part }}
+    runs-on: windows-2025
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false  # one red part must not hide what the others would say
+      matrix:
+        part: [1, 2, 3, 4, 5, 6]  # for more parts, only make this list longer
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Allow long file paths
+        run: Set-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' LongPathsEnabled 1
+
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      # The same steps as in HANDOVER.md, so they are tested too.
+      - name: Install the project
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m venv .venv
+          .\.venv\Scripts\python -m pip install --quiet -e ".[dev,server]"
+          .\.venv\Scripts\python -m forge setup
+          git --version
+
+      # Windows machines can't run our Linux container, so this is the PostgreSQL that GitHub
+      # installs on them (17, ours is 18), with a new database folder on our port.
+      - name: Start PostgreSQL on port 5434
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $data = "$env:RUNNER_TEMP\pgdata"
+          $password = "$env:RUNNER_TEMP\pgpassword"
+          (Get-Content .env | Where-Object { $_ -like 'FORGE_DB_PASSWORD=*' }).Split('=', 2)[1] |
+            Set-Content $password
+          & "$env:PGBIN\initdb" -D $data -U tinyforge --pwfile=$password -A scram-sha-256 -E UTF8 --no-locale
+          Remove-Item $password
+          & "$env:PGBIN\pg_ctl" -D $data -l "$env:RUNNER_TEMP\pg.log" -o '-p 5434 -h 127.0.0.1' -w start
+
+      - name: Run the tests
+        run: .\.venv\Scripts\python .github\run_tests.py ${{ matrix.part }} ${{ strategy.job-total }}
+
+      - name: Show the PostgreSQL log
+        if: failure()
+        run: Get-Content "$env:RUNNER_TEMP\pg.log" -Tail 50 -ErrorAction SilentlyContinue
+
+  # One name to require in the branch protection of main, however many parts there are.
+  all:
+    name: all tests
+    needs: part
+    if: always()  # otherwise it is skipped after a failure, and GitHub counts skipped as passed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every part must have passed
+        run: test "${{ needs.part.result }}" = success

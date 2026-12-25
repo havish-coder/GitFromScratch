@@ -353,6 +353,23 @@ Skipped as a separate step at the user's request. Depth is calibrated during eac
 
 **Trade-off.** Clearly more usage than one team. The time saved is limited by the steps that must wait: the contract, joining the parts, and the final checks. A wrong contract costs three teams at once, so it is written and checked first.
 
+## ADR-030: Tests run on GitHub for every push and pull request (2026-12-24, HANDOVER task 1)
+
+**Context.** Two members change the code. Until now the tests ran only when somebody started them, and the result depended on that computer: an older Git (2.47) made 46 tests fail, and Windows without long paths made 3 fail.
+
+**Decision.**
+- GitHub Actions, `.github/workflows/tests.yml`: Windows Server 2025, Python 3.13, the Git that GitHub installs.
+- Six machines share the test files. `.github/run_tests.py` finds the files itself, so a new file can't be forgotten.
+- The database is the PostgreSQL 17 that GitHub installs on its Windows machines, on port 5434.
+- One last job, `all tests`, is green only if every part passed. Skipped tests are shown as notices on the run's page.
+
+**Why.** Only Windows is tested so far, and a Windows machine there can't run our Linux container. One final job gives branch protection one name to require, however many parts there are.
+
+**Trade-off.**
+- CI uses PostgreSQL 17, we use 18. A difference between the two would show only on our own computers.
+- With an open pull request each push runs twice: the branch alone, and the branch merged with `main`.
+- A red check only warns. The repo's owner must require `all tests` in the settings of `main` to block a merge.
+
 ## ADR-031: How pull requests work (2026-12-24, HANDOVER task 2) — proposed, not agreed yet
 
 **Context.** M6 adds pull requests, reviews and a protected `main` to the server. Branches are files and everything else is in PostgreSQL, so a merge has to change two stores that can't change in one step. The exact interfaces are in `docs/contracts/m6.md`.
