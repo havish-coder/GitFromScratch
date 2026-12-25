@@ -467,6 +467,9 @@ BAD_NEXT = [
     "/a\tb",
     "/a\x00b",
     "/a\x7fb",
+    "/a\x80b",
+    "/\x85/evil.example",
+    "/a\x9f",
 ]
 
 
@@ -810,6 +813,19 @@ def test_people_refusals_show_the_page_and_change_nothing(site, team, pool, data
     assert snapshot(pool) == before
 
 
+def test_no_answer_about_people_needs_a_second_connection(make_site, small_pool, team):
+    tokens, _ = team
+    site = make_site(small_pool)  # a second connection would be waited for in vain: 503
+    for data, status in [
+        ({"user": "zqnobody", "role": "read"}, 404),
+        ({"user": "ada", "role": "read"}, 409),
+        ({"user": "bob", "role": "zq"}, 422),
+        ({"user": "bob", "role": "write"}, 303),
+    ]:
+        assert post(site, PEOPLE, data, tokens["ada"]).status == status, data
+    check_page(get(site, PEOPLE, tokens["ada"]))
+
+
 @pytest.mark.parametrize("who", ["bob", "cy"])
 def test_read_and_write_may_not_see_or_change_people(site, team, pool, who):
     tokens, _ = team
@@ -904,14 +920,17 @@ def test_an_unknown_address_is_a_404_page(site, stage, path):
 
 @pytest.mark.parametrize(
     "method, path",
-    [("PUT", "/login"), ("DELETE", "/login"), ("GET", "/logout"), ("POST", "/"),
+    [("PUT", "/login"), ("DELETE", "/login"), ("GET", "/logout"), ("GET", "/new/repo"),
+     ("HEAD", "/new/repo"), ("PUT", "/new/repo"), ("POST", "/"),
      ("DELETE", "/"), ("DELETE", "/ada/shop"), ("POST", "/ada/shop"),
      ("POST", "/ada/shop/history"), ("PUT", PEOPLE)],
 )
-def test_a_wrong_method_is_a_405_page(site, pool, stage, method, path):
+def test_a_wrong_method_is_a_405_page_for_everybody(site, pool, stage, method, path):
     before = snapshot(pool)
-    headers = {**cookie(stage), "Origin": f"http://127.0.0.1:{site.port}"}
-    check_page(site.request(method, path, headers=headers), 405)
+    origin = {"Origin": f"http://127.0.0.1:{site.port}"}
+    for headers in ({**cookie(stage), **origin}, origin, None):
+        reply = check_page(site.request(method, path, headers=headers), 405)
+        assert reply.headers["allow"] and method not in reply.headers["allow"].split(", ")
     assert snapshot(pool) == before
 
 

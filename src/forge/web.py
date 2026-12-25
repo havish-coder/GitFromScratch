@@ -70,7 +70,7 @@ def local_path(wanted):
     "//host" and "/\\host" lead a browser to another server, and a control character could
     be dropped by the browser and leave one of those.
     """
-    return wanted if re.fullmatch(r"/(?![/\\])[^\x00-\x1f\x7f]*", wanted) else "/"
+    return wanted if re.fullmatch(r"/(?![/\\])[^\x00-\x1f\x7f-\x9f]*", wanted) else "/"
 
 
 # --- faults ----------------------------------------------------------------------
@@ -264,6 +264,9 @@ def create_pages(pool, storage):
             return home_page(user, 409, name, "that name is taken")
         return redirect(f"/{repo.owner}/{repo.name}")
 
+    def only_post(request):
+        raise HTTPException(405, headers={"Allow": "POST"})
+
     async def new_repo(request):
         user = await run_in_threadpool(require_user, request)
         form = await read_form(request)
@@ -316,11 +319,13 @@ def create_pages(pool, storage):
         try:
             with pool.connection() as conn:
                 other = db.find_user(conn, name)
-                if other is None:
-                    return people_page(found, 404, name, "no such user")
-                db.set_role(conn, found.repo.id, other[0].id, None if role == "none" else role)
+                if other:
+                    role = None if role == "none" else role
+                    db.set_role(conn, found.repo.id, other[0].id, role)
         except db.OwnerRole:
             return people_page(found, 409, name, "the owner's role can't be changed")
+        if other is None:  # after the block: the page takes a connection of its own
+            return people_page(found, 404, name, "no such user")
         return redirect(f"/{found.repo.owner}/{found.repo.name}/people")
 
     async def set_person(request):
@@ -360,6 +365,7 @@ def create_pages(pool, storage):
             post("/new/account", signup),
             post("/logout", logout),
             post("/new/repo", new_repo),
+            Route("/new/repo", only_post),  # else a GET would be the repo "repo" of "new"
             Route("/{owner}/{name}", reading("files", content)),
             Route("/{owner}/{name}/history", reading("history", history)),
             Route("/{owner}/{name}/commits/{hash}", reading("history", web_repo.one_commit)),

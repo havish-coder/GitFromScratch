@@ -294,14 +294,24 @@ def make_shop(account, tmp_path):
 
 
 @pytest.fixture
-def site(pool, tmp_path):
-    """Like `server`, with the web pages around the API."""
-    from forge.app import create_app
-    from forge.storage import Storage
-    from forge.web import create_site
+def make_site(pool, tmp_path):
+    """Like `make_server`, with the web pages around the API."""
+    with contextlib.ExitStack() as running:
 
-    root = tmp_path / "data"
-    root.mkdir(exist_ok=True)
-    storage = Storage(root)
-    with _serving(create_site(create_app(pool, storage), pool, storage)) as port:
-        yield Server(port, storage, pool, root)
+        def make(use=None):
+            from forge.app import create_app
+            from forge.storage import Storage
+            from forge.web import create_site
+
+            root = tmp_path / "data"
+            root.mkdir(exist_ok=True)
+            storage, chosen = Storage(root), use or pool
+            app = create_site(create_app(chosen, storage), chosen, storage)
+            return Server(running.enter_context(_serving(app)), storage, chosen, root)
+
+        yield make
+
+
+@pytest.fixture
+def site(make_site):
+    return make_site()
