@@ -12,11 +12,11 @@
 <pre class="wrapped message">
 {{ body }}</pre>
 {% endif %}
-<p class="summary">{{ files|length }} {{ "file" if files|length == 1 else "files" }} changed, {{ added }} {{ "line" if added == 1 else "lines" }} added, {{ removed }} removed</p>
+<p class="summary">{{ file_count }} {{ "file" if file_count == 1 else "files" }} changed, {{ added }} {{ "line" if added == 1 else "lines" }} added, {{ removed }} removed{% if not_shown %}, not counting {{ not_shown }} {{ "file that is" if not_shown == 1 else "files that are" }} not shown{% endif %}</p>
 {% for file in files %}
 <section class="file-box" aria-label="{{ file.path }}">
   <div class="file-head">
-    <span><strong>{{ file.path }}</strong>{% if file.status %} <span class="muted">({{ file.status }})</span>{% endif %}</span>
+    <span><strong class="name">{{ file.path }}</strong>{% if file.status %} <span class="muted">({{ file.status }})</span>{% endif %}</span>
     {% if not file.note %}<span><span class="plus">{{ file.added }} added</span>, <span class="minus">{{ file.removed }} removed</span></span>{% endif %}
   </div>
   {% if file.note %}
@@ -36,4 +36,6 @@
   {% endif %}
 </section>
 {% endfor %}
+{% set left = file_count - files|length %}
+{% if left %}<p class="muted">{{ left }} more {{ "file is" if left == 1 else "files are" }} not listed.</p>{% endif %}
 {% endblock %}

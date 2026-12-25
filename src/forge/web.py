@@ -26,7 +26,9 @@ COOKIE = "tinyforge"
 MONTH = 30 * 24 * 60 * 60  # seconds: as long as auth.log_in lets a token live
 FORM_LIMIT = 64 * 1024
 ROLES = ("read", "write", "admin")
-PAGE = 50  # commits on one page of the history; read at call time
+PAGE = 50  # commits on one page of the history        (these three are read at call time)
+MAX_ENTRIES = 1000  # entries of a folder on its page
+MAX_LINES = 20_000  # a file with more lines isn't shown
 HERE = Path(__file__).parent
 TYPES = {".css": "text/css; charset=utf-8", ".woff2": "font/woff2", ".svg": "image/svg+xml"}
 # Every answer of the pages carries these. A browser may load only our own files, and may
@@ -289,6 +291,9 @@ def create_pages(pool, storage):
 
         return show
 
+    def content(folder, base, request):
+        return web_repo.files(folder, base, request, MAX_ENTRIES, MAX_LINES)
+
     def history(folder, base, request):
         return web_repo.history(folder, base, request, PAGE)
 
@@ -355,7 +360,7 @@ def create_pages(pool, storage):
             post("/new/account", signup),
             post("/logout", logout),
             post("/new/repo", new_repo),
-            Route("/{owner}/{name}", reading("files", web_repo.files)),
+            Route("/{owner}/{name}", reading("files", content)),
             Route("/{owner}/{name}/history", reading("history", history)),
             Route("/{owner}/{name}/commits/{hash}", reading("history", web_repo.one_commit)),
             Route("/{owner}/{name}/people", show_people),

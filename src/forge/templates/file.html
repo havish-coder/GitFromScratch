@@ -3,7 +3,7 @@
 <div class="bar">{% include "chooser.html" %}</div>
 {% include "crumbs.html" %}
 <section class="file-box" aria-label="{{ name }}">
-  <div class="file-head"><strong>{{ name }}</strong> <span class="muted">{{ size }} bytes</span></div>
+  <div class="file-head"><strong class="name">{{ name }}</strong> <span class="muted">{{ size }} bytes</span></div>
   {% if note %}
   <p class="note">{{ note }}</p>
   {% else %}

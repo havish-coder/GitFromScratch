@@ -902,3 +902,200 @@ def test_a_damaged_repo_is_a_500_page_that_says_nothing_and_others_keep_working(
 
     assert "a.txt" in words(see(site, "/ada/good", token))
     assert "zqhealthy" in words(see(site, "/ada/good?path=a.txt", token))
+
+
+# --- big repos ---------------------------------------------------------------------------
+
+
+def test_a_long_folder_shows_its_first_entries_and_says_how_many_are_left_out(
+    site, account, monkeypatch
+):
+    from forge import web, web_read
+
+    assert (web.MAX_ENTRIES, web.MAX_LINES) == (1000, 20_000)
+    token = account("ada")
+    repo = new_repo(site, token)
+    files = {b"zqf%d" % n: b"x\n" for n in range(6)} | {b"README.md": b"zqreadme\n"}
+    files |= {b"zqdir/in": b"x\n"}
+    branch(repo, "main", commit(repo, files))
+    asked, real = [], web_read.last_changes
+    monkeypatch.setattr(
+        web_read, "last_changes",
+        lambda repo, oid, entries: asked.append([e.name for e in entries]) or real(
+            repo, oid, entries),
+    )
+
+    def names(reply):
+        return [query(u)["path"][0] for _, u in links(reply, SHOP) if "path" in query(u)]
+
+    monkeypatch.setattr(web, "MAX_ENTRIES", 8)
+    whole = see(site, SHOP, token)
+    assert len(names(whole)) == 8 and "not shown" not in words(whole)
+    monkeypatch.setattr(web, "MAX_ENTRIES", 7)
+    reply = see(site, SHOP, token)
+    assert names(reply) == names(whole)[:7] and "1 more entry is not shown" in words(reply)
+    monkeypatch.setattr(web, "MAX_ENTRIES", 1)
+    reply = see(site, SHOP, token)
+    assert names(reply) == ["zqdir"] and "7 more entries are not shown" in words(reply)
+    assert "zqreadme" in words(reply), "the README counts for the folder, not for the list"
+    assert [len(entries) for entries in asked] == [8, 7, 1]
+
+
+def test_a_file_with_too_many_lines_has_a_note(site, account, monkeypatch):
+    from forge import web
+
+    token = account("ada")
+    repo = new_repo(site, token)
+    branch(repo, "main", commit(repo, {b"three": b"zqline\n" * 3}))
+    url = f"{SHOP}?path=three"
+    monkeypatch.setattr(web, "MAX_LINES", 3)
+    assert words(see(site, url, token)).count("zqline") == 3
+    monkeypatch.setattr(web, "MAX_LINES", 2)
+    text = words(see(site, url, token))
+    assert "Too large to show" in text and "zqline" not in text
+
+
+def test_a_commit_says_what_its_totals_leave_out(site, account, monkeypatch):
+    from forge import web_read
+
+    token = account("ada")
+    repo = new_repo(site, token)
+
+    def summary(files, *parents):
+        oid = commit(repo, files, *parents)
+        branch(repo, "main", oid)
+        reply = see(site, commit_url(oid), token)
+        (line,) = [n for n in tree(reply).all("p") if n.attrs.get("class") == "summary"]
+        return " ".join(line.text().split()), words(reply), oid
+
+    line, _, one = summary({b"a": b"1\n"})
+    assert line == "1 file changed, 1 line added, 0 removed"
+    line, _, _ = summary({b"a": b"1\n", b"bin": b"\0"}, one)
+    assert line == "1 file changed, 0 lines added, 0 removed, not counting 1 file that is not shown"
+    many = {b"a": b"1\n", b"bin": b"\0", b"zqc": b"3\n", b"zqd": b"4\n", b"zqe": b"5\n"}
+    line, _, _ = summary(many)
+    assert line == "5 files changed, 4 lines added, 0 removed, not counting 1 file that is not shown"
+    monkeypatch.setattr(web_read, "MAX_LISTED", 3)
+    line, text, _ = summary(many)
+    assert line == (
+        "5 files changed, 2 lines added, 0 removed, not counting 3 files that are not shown")
+    assert "zqc" in text and "zqd" not in text and "zqe" not in text
+    assert "2 more files are not listed" in text
+
+
+@pytest.mark.parametrize("message, title, body", [
+    (b"zqone\nzqtwo\n\nzqbody\n  zqindented\n\nzqend", "zqone zqtwo",
+     "zqbody\n  zqindented\n\nzqend"),
+    (b"  \n\t\nzqone\nzqtwo\n\nzqbody", "zqone zqtwo", "zqbody"),
+    (b"\r\nzqone\r\n\r\nzqbody\r\nzqend\r\n", "zqone", "zqbody\nzqend"),
+    (b"zqone\n \t\n \n\nzqbody", "zqone", "zqbody"),
+    ("zqone\n\u00a0\nzqtwo\n\nzqbody".encode(), "zqone \u00a0 zqtwo", "zqbody"),
+    (b"zqone", "zqone", ""),
+    (b"\n \n", "", ""),
+])
+def test_the_body_of_a_message_is_what_follows_the_subject(message, title, body):
+    from forge import web_repo
+    from tgit.history import subject
+
+    assert subject(message.decode()) == title
+    assert web_repo.body_of(message.decode()) == body
+
+
+def test_a_skip_has_up_to_18_digits(site, account):
+    token = account("ada")
+    repo = new_repo(site, token)
+    branch(repo, "main", commit(repo, {b"a": b"1\n"}))
+    page = f"{SHOP}/history"
+    for skip in ["1000000000", "9" * 18]:
+        reply = see(site, f"{page}?skip={skip}", token)
+        assert commit_links(reply, page) == []
+    assert len(commit_links(see(site, f"{page}?skip={'0' * 18}", token), page)) == 1
+    for skip in ["", "9" * 19, "-1", "+1", "abc", "%D9%A3"]:
+        see(site, f"{page}?skip={skip}", token, 404)
+
+
+def test_spaces_in_names_can_be_seen(site, account):
+    token = account("ada")
+    repo = new_repo(site, token)
+    oid = commit(repo, {b" zq  dir/ zq  file ": b"x\n"})
+    branch(repo, "main", oid)
+    inside = "path=%20zq%20%20dir"
+    css = ask(site, "/static/style.css").body.decode()
+    assert re.search(r"\.name\s*\{[^}]*white-space:\s*pre-wrap", css)
+    for url, name, times in [
+        (SHOP, " zq  dir", 1),  # the row
+        (f"{SHOP}?{inside}", " zq  dir", 1),  # the way to the folder
+        (f"{SHOP}?{inside}", " zq  file ", 1),
+        (f"{SHOP}?{inside}/%20zq%20%20file%20", " zq  file ", 2),  # the way and the head
+        (commit_url(oid), " zq  dir/ zq  file ", 1),
+    ]:
+        root = tree(see(site, url, token)).walk()
+        holders = [n for n in root if name in n.children and n.tag != "title"]
+        assert len(holders) == times, (url, name)
+        assert all("name" in n.attrs.get("class", "").split() for n in holders), (url, name)
+
+
+# --- the drawn lines ---------------------------------------------------------------------
+
+
+def drawn(reply):
+    """For each row of the history: (width, x of the dot, [(shape, colour)])."""
+    rows = []
+    for svg in tree(reply).all("svg"):
+        for dot in svg.all("circle"):
+            paths = [(p.attrs["d"], p.attrs["stroke"]) for p in svg.all("path")]
+            rows.append((int(svg.attrs["width"]), int(dot.attrs["cx"]), paths))
+    return rows
+
+
+def ends(shape):
+    """((x, y) where a line starts, (x, y) where it stops)."""
+    start = re.match(r"M(\d+) (\d+)", shape)
+    x, y = int(start[1]), int(start[2])
+    if "V" in shape:
+        return (x, y), (x, int(shape.rsplit("V", 1)[1]))
+    return (x, y), tuple(int(n) for n in shape.split()[-2:])
+
+
+def test_the_lines_of_a_branch_and_its_merge(site, account):
+    token = account("ada")
+    repo = new_repo(site, token)
+    a = commit(repo, {b"f": b"1\n"})
+    b = commit(repo, {b"f": b"2\n"}, a, when=NOON + 1)
+    c = commit(repo, {b"f": b"3\n"}, a, when=NOON + 2)
+    m = commit(repo, {b"f": b"4\n"}, b, c, when=NOON + 3)
+    branch(repo, "main", m)
+    page = f"{SHOP}/history"
+    reply = see(site, page, token)
+    order = commit_links(reply, page)
+    assert order == [m, c, b, a]
+    rows = dict(zip(order, drawn(reply)))
+    left, right = 14, 38
+    lines = {oid: {ends(shape) for shape, _ in paths} for oid, (_, _, paths) in rows.items()}
+    # c comes first, so its lane, the right one, waits for a. b bends over to it.
+    assert {oid: x for oid, (_, x, _) in rows.items()} == {m: left, c: right, b: left, a: right}
+    assert lines == {
+        m: {((left, 36), (left, 72)), ((left, 36), (right, 72))},
+        c: {((left, 0), (left, 72)), ((right, 0), (right, 36)), ((right, 36), (right, 72))},
+        b: {((left, 0), (left, 36)), ((right, 0), (right, 72)), ((left, 36), (right, 72))},
+        a: {((right, 0), (right, 36))},
+    }
+    colours = {ends(shape)[0][0]: colour for shape, colour in rows[c][2]}
+    assert colours[left] != colours[right]
+
+
+def test_lanes_from_the_12th_on_share_the_12th(site, account):
+    token = account("ada")
+    repo = new_repo(site, token)
+    base = commit(repo, {b"f": b"0\n"})
+    sides = [commit(repo, {b"f": b"%d\n" % n}, base, when=NOON + 100 - n) for n in range(15)]
+    branch(repo, "main", commit(repo, {b"f": b"m\n"}, *sides, when=NOON + 200))
+    rows = drawn(see(site, f"{SHOP}/history", token))
+    assert len(rows) == 17
+    assert {width for width, _, _ in rows} == {12 * 24 + 8}
+    twelfth = 14 + 24 * 11
+    assert max(x for _, x, _ in rows) == twelfth
+    for _, x, paths in rows:
+        assert len(set(paths)) == len(paths), "a path is drawn twice"
+        for shape, _ in paths:
+            assert all(0 < end[0] <= twelfth for end in ends(shape)), shape

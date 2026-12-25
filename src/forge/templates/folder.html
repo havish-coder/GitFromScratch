@@ -22,7 +22,7 @@
               {% else %}
               <svg role="img" aria-label="file" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="#9C9FC2" stroke-width="1.5"><path d="M4 1.8h6.5L14 5.3v11H4z"/><path d="M10.3 2v3.5H14"/></svg>
               {% endif %}
-              <a href="{{ row.href }}">{{ row.name }}</a>
+              <a class="name" href="{{ row.href }}">{{ row.name }}</a>
             </span>
           </th>
           <td>{% if row.last %}<a href="{{ row.last.href }}">{{ row.last.subject }}</a>{% endif %}</td>
@@ -34,6 +34,7 @@
       </tbody>
     </table>
   </div>
+  {% if left_out %}<p class="note">{{ left_out }} more {{ "entry is" if left_out == 1 else "entries are" }} not shown.</p>{% endif %}
 </div>
 <div class="below">
   {% if readme is not none %}
