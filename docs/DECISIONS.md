@@ -370,7 +370,7 @@ Skipped as a separate step at the user's request. Depth is calibrated during eac
 - With an open pull request each push runs twice: the branch alone, and the branch merged with `main`.
 - A red check only warns. The repo's owner must require `all tests` in the settings of `main` to block a merge.
 
-## ADR-031: How pull requests work (2026-12-24, HANDOVER task 2) — proposed, not agreed yet
+## ADR-031: How pull requests work (2026-12-24, HANDOVER task 2; agreed by both on 2026-12-25)
 
 **Context.** M6 adds pull requests, reviews and a protected `main` to the server. Branches are files and everything else is in PostgreSQL, so a merge has to change two stores that can't change in one step. The exact interfaces are in `docs/contracts/m6.md`.
 
