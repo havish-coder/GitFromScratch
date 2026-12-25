@@ -15,12 +15,12 @@ from urllib.parse import quote, unquote_to_bytes
 
 from forge import web_read
 from tgit import refs
-from tgit.history import read_commit, subject
+from tgit.history import BLANKS, read_commit, subject
 from tgit.refs import FULL_HASH
 
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
-LANES = 12  # lanes of the graph that are drawn
+LANES = 12  # lanes of the graph that are drawn; the last one stands for all further ones
 LANE_WIDTH = 24
 COLOURS = ("#00E5F5", "#FF2E88", "#FCEE0A")  # cyan, magenta, yellow, by lane
 
@@ -102,11 +102,11 @@ def about(base, oid, commit):
 
 
 def body_of(message):
-    """The lines after the first paragraph, which is the subject."""
-    lines = [line.rstrip("\r") for line in message.strip("\n").split("\n")]
-    while lines and lines[0].strip():
-        del lines[0]
-    return "\n".join(shown(line) for line in lines).strip("\n")
+    """The lines after the first paragraph, which `subject` takes. What counts as a blank
+    line must be the same here as there, or the title would stand on the page twice."""
+    lines = "\n".join(line.rstrip(BLANKS) for line in message.split("\n")).strip("\n")
+    _, _, rest = lines.partition("\n\n")
+    return "\n".join(shown(line) for line in rest.strip("\n").split("\n"))
 
 
 def chooser(base, branches, branch, commit):
@@ -125,8 +125,8 @@ def how_to_push(base, request):
 # --- files -----------------------------------------------------------------------
 
 
-def files(folder, base, request):
-    """A folder or a file, at a branch or a commit."""
+def files(folder, base, request, max_entries, max_lines):
+    """A folder (its first `max_entries`) or a file, at a branch or a commit."""
     branches = refs.branches(folder)
     if not branches:
         return how_to_push(base, request)
@@ -140,13 +140,14 @@ def files(folder, base, request):
     ]
     values = {"crumbs": crumbs, "chooser": chooser(base, branches, found.branch, found.commit)}
     if isinstance(there, web_read.Entry):  # an Entry: a file; a list: a folder
-        return "file.html", values | one_file(folder, there)
+        return "file.html", values | one_file(folder, there, max_lines)
 
     clone = f"{request.url.scheme}://{request.headers.get('host', '')}{base}"
     readme = next((e for e in there if e.name == b"README.md" and not e.is_folder), None)
     lines = readme and web_read.read_file(folder, readme.oid).lines
     return "folder.html", values | {
-        "rows": rows_of(folder, base, at, found.commit, there),
+        "rows": rows_of(folder, base, at, found.commit, there[:max_entries]),
+        "left_out": max(0, len(there) - max_entries),
         "tip": about(base, found.commit, read_commit(folder, found.commit)),
         "branch_count": len(branches),
         "readme": None if lines is None else "\n".join(shown(line) for line in lines),
@@ -169,14 +170,16 @@ def rows_of(folder, base, at, commit, entries):
     ]
 
 
-def one_file(folder, entry):
+def one_file(folder, entry, max_lines):
     content = web_read.read_file(folder, entry.oid)
     note = None
     if content.lines is None:  # MAX_FILE is read now: it can change while the server runs
         note = "Too large to show." if content.size > web_read.MAX_FILE else "Binary file, not shown."
     elif not content.lines:
         note = "This file is empty."
-    lines = [shown(line) for line in content.lines or []]
+    elif len(content.lines) > max_lines:  # each line is an element of the page
+        note = "Too large to show."
+    lines = [] if note else [shown(line) for line in content.lines]
     return {"name": shown(entry.name), "size": content.size, "lines": lines, "note": note}
 
 
@@ -192,7 +195,7 @@ def history(folder, base, request, size):
     every = query.get(b"all") == b"1"
     at = "" if every else chosen(query)
     text = query.get(b"skip", b"0")
-    if not re.fullmatch(rb"[0-9]{1,9}", text):  # int() takes more, and fails on very long
+    if not re.fullmatch(rb"[0-9]{1,18}", text):  # int() takes more, and fails on very long
         raise web_read.Missing("skip")
     skip = int(text)
     if every:
@@ -233,8 +236,13 @@ def graph(row):
 
     Lanes that pass run straight through. A line that ends here comes down from the top, and
     a line to a parent leaves at the bottom: straight in the commit's own lane, else curved
-    into the other one. Its colour is that of the other lane.
+    into the other one. Its colour is that of the other lane. Lanes from the 12th on are
+    drawn as the 12th, so several lines can become one, which is drawn once.
     """
+    column = min(row.column, LANES - 1)
+    into, out, past = (
+        sorted({min(lane, LANES - 1) for lane in lanes}) for lanes in (row.into, row.out, row.past)
+    )
 
     def x(lane):
         return 14 + LANE_WIDTH * lane
@@ -242,21 +250,21 @@ def graph(row):
     def colour(lane):
         return COLOURS[lane % len(COLOURS)]
 
-    node = x(row.column)
-    paths = [(f"M{x(lane)} 0V72", colour(lane)) for lane in row.past]
-    for lane in row.into:
+    node = x(column)
+    paths = [(f"M{x(lane)} 0V72", colour(lane)) for lane in past]
+    for lane in into:
         top = x(lane)
-        shape = f"M{node} 0V36" if lane == row.column else f"M{top} 0C{top} 22 {node} 14 {node} 36"
+        shape = f"M{node} 0V36" if lane == column else f"M{top} 0C{top} 22 {node} 14 {node} 36"
         paths.append((shape, colour(lane)))
-    for lane in row.out:
+    for lane in out:
         end = x(lane)
-        shape = f"M{node} 36V72" if lane == row.column else f"M{node} 36C{node} 58 {end} 50 {end} 72"
+        shape = f"M{node} 36V72" if lane == column else f"M{node} 36C{node} 58 {end} 50 {end} 72"
         paths.append((shape, colour(lane)))
     return {
         "paths": paths,
         "node": node,
-        "colour": colour(row.column),
-        "tone": row.column % len(COLOURS),
+        "colour": colour(column),
+        "tone": column % len(COLOURS),
     }
 
 
@@ -276,7 +284,9 @@ def one_commit(folder, base, request):
         "body": body_of(commit.message),
         "parents": [(p[:7], f"{base}/commits/{p}") for p in commit.parents],
         "files_url": link(base, at=oid),
-        "files": changed,
+        "files": changed[: web_read.MAX_LISTED],
+        "file_count": len(changed),
+        "not_shown": sum(f["note"] is not None for f in changed),
         "added": sum(f["added"] or 0 for f in changed),
         "removed": sum(f["removed"] or 0 for f in changed),
     }

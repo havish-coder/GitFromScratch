@@ -13,7 +13,7 @@ Status: ⬜ not started · 🔨 in progress · ✅ done (grill passed)
 | — | **Before M5:** check that the Docker daemon is running (PostgreSQL needs it) | ✅ |
 | M5 | Forge server (FastAPI + PostgreSQL) + clone/fetch/push, loose-object protocol | 🔨 built and checked against real Git and a real PostgreSQL; M5 grill pending |
 | M5b | Packfiles and delta compression (moved into v1 by ADR-004) | ⬜ |
-| M6 | Web pages (member 1) and pull requests (member 2) | 🔨 part 1 (sign in to commit pages) works on the branch `m6-pages`; fixes from the review are open, see `docs/NEXT.md`; the pull request contract is agreed |
+| M6 | Web pages (member 1) and pull requests (member 2) | 🔨 web pages part 1 (sign in to commit pages) done, with the fixes from the review; the pull request contract is agreed, its code is next, see `docs/NEXT.md` |
 | M7 | Workflow engine: YAML subset (ADR-005), triggers, queue, Docker runner, logs, status checks | ⬜ |
 | M8 | CD: image build, environments (ADR-006), promotion, approval gate, rollback, smoke tests | ⬜ |
 | M9 | Stretch: webhooks, secrets, artifacts, squash merge, issues, UI polish | ⬜ |

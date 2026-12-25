@@ -10,6 +10,7 @@ import random
 import re
 import shutil
 import stat
+import tracemalloc
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -250,11 +251,12 @@ def test_find_in_an_empty_repo_is_missing(empty_repo, at):
         wr.find(empty_repo, at)
 
 
-def test_find_head_on_a_branch_that_does_not_exist_is_missing(tmp_path):
-    repo, _ = build(tmp_path / "r", [("one", "", {b"f": b"1"})], {"other": "one"})
-    wr = web()
-    with pytest.raises(wr.Missing):
-        wr.find(repo, None)
+@pytest.mark.parametrize("at", [None, ""])
+def test_find_takes_the_first_branch_by_name_if_heads_branch_does_not_exist(tmp_path, at):
+    commits = [("one", "", {b"f": b"1"}), ("two", "one", {b"f": b"2"})]
+    repo, oids = build(tmp_path / "r", commits, {"trunk": "two", "a/first": "one", "b": "two"})
+    found = web().find(repo, at)
+    assert (text(found.branch), found.commit) == ("a/first", oids["one"])
 
 
 def test_reaches_only_what_a_branch_reaches(main_repo, empty_repo):
@@ -567,6 +569,71 @@ def random_answers(randoms):
 
 def test_last_changes_matches_git_log_on_random_histories(randoms, random_answers):
     check_last_changes(web(), randoms[0], random_answers)
+
+
+@pytest.fixture(scope="module")
+def wide(tmp_path_factory):
+    """600 files and 120 commits in a row; each commit changes only the file `busy`."""
+    still = {b"file%04d" % n: b"same\n" for n in range(600)}
+    commits = [
+        (f"c{n}", f"c{n - 1}" if n else "", {**still, b"busy": b"%d\n" % n}) for n in range(120)
+    ]
+    return build(tmp_path_factory.mktemp("wide"), commits, {"main": "c119"})
+
+
+def test_last_changes_needs_no_more_memory_for_a_longer_history(wide):
+    repo, oids = wide
+    wr = web()
+
+    def peak(label):
+        entries = wr.look(repo, oids[label], b"")
+        tracemalloc.start()
+        try:
+            result = wr.last_changes(repo, oids[label], entries)
+            used = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        assert result == {e.path: oids[label if e.name == b"busy" else "c0"] for e in entries}
+        return used
+
+    assert peak("c119") < 1.3 * peak("c49")
+
+
+def count_entries(wr, monkeypatch):
+    """A list that gets the number of entries of every tree web_read reads from now on."""
+    sizes, real = [], wr._tree
+
+    def counting(repo, oid):
+        found = real(repo, oid)
+        sizes.append(len(found))
+        return found
+
+    monkeypatch.setattr(wr, "_tree", counting)
+    return sizes
+
+
+def test_last_changes_stops_after_max_read_and_does_not_guess(wide, monkeypatch):
+    repo, oids = wide
+    wr = web()
+    entries = wr.look(repo, oids["c119"], b"")
+    monkeypatch.setattr(wr, "MAX_READ", 10 * 601, raising=False)
+    sizes = count_entries(wr, monkeypatch)
+    assert wr.last_changes(repo, oids["c119"], entries) == {b"busy": oids["c119"]}
+    assert 9 * 601 <= sum(sizes) <= 11 * 601
+
+
+def test_last_changes_stops_between_the_parents_of_one_commit(tmp_path, monkeypatch):
+    # f is as in the last parent. Stopping before that one must not blame the merge for f.
+    sides = [(f"s{n}", "", {b"f": b"%d\n" % n}) for n in range(8)]
+    merge = ("m", " ".join(label for label, _, _ in sides), {b"f": b"7\n"})
+    repo, oids = build(tmp_path / "r", [*sides, merge], {"main": "m"})
+    wr = web()
+    entries = wr.look(repo, oids["m"], b"")
+    assert wr.last_changes(repo, oids["m"], entries) == {b"f": oids["s7"]}
+    monkeypatch.setattr(wr, "MAX_READ", 4, raising=False)
+    sizes = count_entries(wr, monkeypatch)
+    assert wr.last_changes(repo, oids["m"], entries) == {}
+    assert sum(sizes) <= 5
 
 
 # --- history -------------------------------------------------------------------
@@ -901,3 +968,24 @@ def test_changes_stops_showing_files_when_a_limit_is_used_up(
     first, _, last = summary(wr.changes(repo, None, oids["three"]))
     assert first == (b"a", None, 10, 0, 11)
     assert last == too_large(b"c")
+
+
+def test_changes_lists_files_after_max_listed_without_opening_them(tmp_path, monkeypatch):
+    files = {name: ten_lines(name) for name in (b"a", b"b", b"c", b"d")}
+    repo, oids = build(tmp_path / "r", [("one", "", files)], {"main": "one"})
+    for name in ("c", "d"):  # opening one of these would be a fault
+        oid = rev(repo, f"{oids['one']}:{name}")
+        loose = repo / "objects" / oid[:2] / oid[2:]
+        loose.chmod(stat.S_IWRITE)
+        loose.unlink()
+    wr = web()
+    monkeypatch.setattr(wr, "MAX_LISTED", 2, raising=False)
+    result = wr.changes(repo, None, oids["one"])
+    shown = [(name, None, 10, 0, 11) for name in (b"a", b"b")]
+    assert summary(result) == [*shown, too_large(b"c"), too_large(b"d")]
+    assert [text(f.status) for f in result] == ["added"] * 4
+
+
+def test_the_limits_are_those_of_the_contract():
+    wr = web()
+    assert (wr.MAX_READ, wr.MAX_LISTED) == (1_000_000, 1000)

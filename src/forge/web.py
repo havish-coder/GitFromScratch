@@ -26,7 +26,9 @@ COOKIE = "tinyforge"
 MONTH = 30 * 24 * 60 * 60  # seconds: as long as auth.log_in lets a token live
 FORM_LIMIT = 64 * 1024
 ROLES = ("read", "write", "admin")
-PAGE = 50  # commits on one page of the history; read at call time
+PAGE = 50  # commits on one page of the history        (these three are read at call time)
+MAX_ENTRIES = 1000  # entries of a folder on its page
+MAX_LINES = 20_000  # a file with more lines isn't shown
 HERE = Path(__file__).parent
 TYPES = {".css": "text/css; charset=utf-8", ".woff2": "font/woff2", ".svg": "image/svg+xml"}
 # Every answer of the pages carries these. A browser may load only our own files, and may
@@ -68,7 +70,7 @@ def local_path(wanted):
     "//host" and "/\\host" lead a browser to another server, and a control character could
     be dropped by the browser and leave one of those.
     """
-    return wanted if re.fullmatch(r"/(?![/\\])[^\x00-\x1f\x7f]*", wanted) else "/"
+    return wanted if re.fullmatch(r"/(?![/\\])[^\x00-\x1f\x7f-\x9f]*", wanted) else "/"
 
 
 # --- faults ----------------------------------------------------------------------
@@ -262,6 +264,9 @@ def create_pages(pool, storage):
             return home_page(user, 409, name, "that name is taken")
         return redirect(f"/{repo.owner}/{repo.name}")
 
+    def only_post(request):
+        raise HTTPException(405, headers={"Allow": "POST"})
+
     async def new_repo(request):
         user = await run_in_threadpool(require_user, request)
         form = await read_form(request)
@@ -289,6 +294,9 @@ def create_pages(pool, storage):
 
         return show
 
+    def content(folder, base, request):
+        return web_repo.files(folder, base, request, MAX_ENTRIES, MAX_LINES)
+
     def history(folder, base, request):
         return web_repo.history(folder, base, request, PAGE)
 
@@ -311,11 +319,13 @@ def create_pages(pool, storage):
         try:
             with pool.connection() as conn:
                 other = db.find_user(conn, name)
-                if other is None:
-                    return people_page(found, 404, name, "no such user")
-                db.set_role(conn, found.repo.id, other[0].id, None if role == "none" else role)
+                if other:
+                    role = None if role == "none" else role
+                    db.set_role(conn, found.repo.id, other[0].id, role)
         except db.OwnerRole:
             return people_page(found, 409, name, "the owner's role can't be changed")
+        if other is None:  # after the block: the page takes a connection of its own
+            return people_page(found, 404, name, "no such user")
         return redirect(f"/{found.repo.owner}/{found.repo.name}/people")
 
     async def set_person(request):
@@ -355,7 +365,8 @@ def create_pages(pool, storage):
             post("/new/account", signup),
             post("/logout", logout),
             post("/new/repo", new_repo),
-            Route("/{owner}/{name}", reading("files", web_repo.files)),
+            Route("/new/repo", only_post),  # else a GET would be the repo "repo" of "new"
+            Route("/{owner}/{name}", reading("files", content)),
             Route("/{owner}/{name}/history", reading("history", history)),
             Route("/{owner}/{name}/commits/{hash}", reading("history", web_repo.one_commit)),
             Route("/{owner}/{name}/people", show_people),

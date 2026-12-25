@@ -183,6 +183,7 @@ label { display: block; margin-bottom: 6px; }
 .files th a { color: var(--text); font-weight: 500; }
 .files td a { color: var(--muted); }
 .files td.when { width: 200px; color: var(--faint); text-align: right; white-space: nowrap; }
+.name { white-space: pre-wrap; overflow-wrap: anywhere; }  /* spaces in a name can be seen */
 .entry { display: flex; align-items: center; gap: 10px; }
 .entry svg { flex: none; }
 .hash { font-family: var(--mono); font-size: 14px; }
@@ -236,6 +237,8 @@ pre { margin: 0; padding: 14px 16px; overflow-x: auto; background: var(--panel);
   .wrap { padding-left: 16px; padding-right: 16px; }
   h1 { font-size: 28px; }
   .history .hash { display: none; }  /* the title links to the same commit */
+  .history { overflow-x: auto; }  /* many lanes: the list scrolls, the titles stay readable */
+  .history-text { min-width: 200px; }
   .big { font-size: 30px; }
   .files { min-width: 0; }  /* name and commit fit without the time */
   .files td.when { display: none; }
