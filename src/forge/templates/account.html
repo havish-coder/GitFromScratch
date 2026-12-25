@@ -1,0 +1,32 @@
+{# The sign-in and the sign-up page: the same city, two forms. #}
+{% extends "base.html" %}
+{% set heading = "Sign in to TinyForge" if kind == "login" else "Create your account" %}
+{% set action = "/login" if kind == "login" else "/new/account" %}
+{% block title %}{{ heading }}{% endblock %}
+{% block body %}
+<div class="split">
+  <div class="city">
+    <img src="/static/city.svg" alt="A city at night. Three neon lines, the branches of a repository, rise from the street and meet again">
+  </div>
+  <main class="split-form">
+    <div class="narrow">
+      <h1 class="big">{{ heading }}</h1>
+      {% if message %}<p class="alert" role="alert">{{ message }}</p>{% endif %}
+      <form method="post" action="{{ action }}">
+        {% if kind == "login" and wanted != "/" %}<input type="hidden" name="next" value="{{ wanted }}">{% endif %}
+        <label for="name">Name</label>
+        <input class="field" id="name" name="name" autocomplete="username" value="{{ name }}" required>
+        <label for="password">Password</label>
+        <input class="field" id="password" name="password" type="password" required
+               autocomplete="{{ 'current-password' if kind == 'login' else 'new-password' }}">
+        <button class="button wide" type="submit">{{ "Sign in" if kind == "login" else "Create account" }}</button>
+      </form>
+      {% if kind == "login" %}
+      <p class="muted">No account yet? <a class="underlined" href="/new/account">Create one</a></p>
+      {% else %}
+      <p class="muted">You have an account? <a class="underlined" href="/login">Sign in</a></p>
+      {% endif %}
+    </div>
+  </main>
+</div>
+{% endblock %}

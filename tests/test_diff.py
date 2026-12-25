@@ -644,3 +644,15 @@ def test_20000_equal_lines_that_the_core_must_walk_do_not_recurse():
     old = [b"x\n", *middle, b"y\n"]
     new = [b"y\n", *middle, b"x\n"]
     check_script(tgit_diff().compare(old, new), old, new, 4)
+
+
+def test_a_limit_stops_the_search_but_changes_no_answer_below_it():
+    diff = importlib.import_module("tgit.diff")
+    old = [b"%d\n" % n for n in range(300)]
+    new = old[::-1]  # nothing to take away before the search: 598 edits
+    script = diff.compare(old, new)
+    edits = sum(mark != b" " for mark, _ in script)
+    assert diff.compare(old, new, limit=edits) == script
+    with pytest.raises(diff.TooDifferent):
+        diff.compare(old, new, limit=edits - 1)
+    assert diff.unified(b"".join(old), b"".join(new), edits) == diff.unified(b"".join(old), b"".join(new))

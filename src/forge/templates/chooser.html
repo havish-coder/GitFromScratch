@@ -1,0 +1,10 @@
+{# A GET form: without scripts, choosing needs a button. #}
+<form class="chooser" method="get" action="{{ chooser.action }}">
+  <label for="at">Branch</label>
+  <select class="field" id="at" name="at">
+    {% for value, text, selected in chooser.options %}
+    <option value="{{ value }}"{% if selected %} selected{% endif %}>{{ text }}</option>
+    {% endfor %}
+  </select>
+  <button class="button quiet" type="submit">Show</button>
+</form>

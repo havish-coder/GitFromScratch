@@ -35,12 +35,12 @@ class Storage:
     def __init__(self, root):
         self.root = Path(root)
 
-    def _repo(self, repo_id):
+    def folder(self, repo_id):
         return self.root / "repos" / str(int(repo_id))  # a number can't leave the folder
 
     def create(self, repo_id):
         """Lay out an empty repo. A folder that holds objects or branches is left alone."""
-        repo = self._repo(repo_id)
+        repo = self.folder(repo_id)
         parts = ("objects", "refs/heads")
         if any(path.is_file() for part in parts for path in (repo / part).rglob("*")):
             raise TgitError(f"not empty: {repo}")  # before anything is made
@@ -63,12 +63,12 @@ class Storage:
                         os.rmdir(folder)
 
     def refs(self, repo_id):
-        repo = self._repo(repo_id)
+        repo = self.folder(repo_id)
         return {"head": refs.read_head(repo)[0], "branches": refs.branches(repo)}
 
     def fetch(self, repo_id, wants, haves):
         """An iterator over the stream. Every refusal happens here, before it is returned."""
-        repo = self._repo(repo_id)
+        repo = self.folder(repo_id)
         tips = set(refs.branches(repo).values())
         if not set(wants) <= tips:  # only an older commit costs a walk through the history
             reached = transfer.reachable(repo, tips)
@@ -82,7 +82,7 @@ class Storage:
         record() is entered just before the move and left just after it, so the caller's
         log row is committed only if the branch moved.
         """
-        repo = self._repo(repo_id)
+        repo = self.folder(repo_id)
         _check_name(repo, branch)  # before any object is received
         if new is None:
             if file.read(1):

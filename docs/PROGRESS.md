@@ -13,14 +13,13 @@ Status: ⬜ not started · 🔨 in progress · ✅ done (grill passed)
 | — | **Before M5:** check that the Docker daemon is running (PostgreSQL needs it) | ✅ |
 | M5 | Forge server (FastAPI + PostgreSQL) + clone/fetch/push, loose-object protocol | 🔨 built and checked against real Git and a real PostgreSQL; M5 grill pending |
 | M5b | Packfiles and delta compression (moved into v1 by ADR-004) | ⬜ |
-| M6 | Simple UI: browse repos, PRs, reviews, mergeability, branch protection | ⬜ |
+| M6 | Web pages (member 1) and pull requests (member 2) | 🔨 part 1 (sign in to commit pages) works on the branch `m6-pages`; fixes from the review are open, see `docs/NEXT.md`; the pull request contract is agreed |
 | M7 | Workflow engine: YAML subset (ADR-005), triggers, queue, Docker runner, logs, status checks | ⬜ |
 | M8 | CD: image build, environments (ADR-006), promotion, approval gate, rollback, smoke tests | ⬜ |
 | M9 | Stretch: webhooks, secrets, artifacts, squash merge, issues, UI polish | ⬜ |
 
 ## Decisions to confirm later
 
-- ADR-001 open item: M6 UI templating.
 - ADR-005: confirm the YAML subset at M7 planning.
 - ADR-006 (environments): decide at M8 planning.
 - ADR-007 (demo project): decide at M7 planning.

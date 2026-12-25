@@ -1,0 +1,246 @@
+/* The one style sheet of the Forge pages, after the approved cyberpunk design. */
+
+/* --- fonts, all our own ------------------------------------------------------ */
+
+@font-face {
+  font-family: "Chakra Petch";
+  font-weight: 500;
+  font-display: swap;
+  src: url("fonts/chakra-petch-500.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Chakra Petch";
+  font-weight: 600 700;
+  font-display: swap;
+  src: url("fonts/chakra-petch-600.woff2") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Sans";
+  font-weight: 400 600;
+  font-display: swap;
+  src: url("fonts/ibm-plex-sans.woff2") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-weight: 400 500;
+  font-display: swap;
+  src: url("fonts/ibm-plex-mono-400.woff2") format("woff2");
+}
+
+/* --- colours ----------------------------------------------------------------- */
+
+:root {
+  --ground: #0A0A12;
+  --panel: #14142A;
+  --panel-high: #1D1D38;
+  --line: #2E2E4D;
+  --field-line: #6C6F99;
+  --text: #E8E9F5;
+  --muted: #B9BCD8;
+  --faint: #9C9FC2;
+  --yellow: #FCEE0A;
+  --cyan: #00E5F5;
+  --link: #5FF0FF;
+  --magenta: #FF2E88;
+  --added: #06303A;
+  --removed: #3A0D27;
+  --removed-text: #FF9CC6;
+  --head: "Chakra Petch", "IBM Plex Sans", sans-serif;
+  --body: "IBM Plex Sans", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", Consolas, monospace;
+  color-scheme: dark;
+}
+
+/* --- the base ---------------------------------------------------------------- */
+
+*, *::before, *::after { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--ground);
+  color: var(--text);
+  font: 16px/1.5 var(--body);
+  overflow-wrap: anywhere;
+}
+h1, h2, nav, button, header { font-family: var(--head); }
+h1 {
+  margin: 0 0 16px;
+  font-size: 32px;
+  font-weight: 600;
+  line-height: 1.15;
+  text-shadow: 1px 0 #FF2E88AA, -1px 0 #00E5F5AA;
+}
+h2 { margin: 0 0 12px; font-size: 18px; font-weight: 600; }
+a { color: var(--link); text-decoration: none; }
+a:hover, .underlined { text-decoration: underline; }
+button, input, select, textarea { font: inherit; }
+:focus-visible { outline: 3px solid var(--magenta); outline-offset: 2px; }
+.muted { color: var(--muted); }
+
+/* --- the frame: header, repo band, page -------------------------------------- */
+
+.wrap { max-width: 1180px; margin: 0 auto; padding-left: 24px; padding-right: 24px; }
+.page { padding-top: 28px; padding-bottom: 64px; }
+.top { background: var(--panel-high); }
+.top-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 24px;
+  padding-top: 14px;
+  padding-bottom: 14px;
+}
+.logo { display: flex; align-items: center; gap: 10px; color: var(--text); font-size: 20px; font-weight: 600; }
+.top-user { display: flex; align-items: center; gap: 20px; margin: 0; }
+.link-button { padding: 0; border: 0; background: none; color: var(--muted); cursor: pointer; }
+.link-button:hover { text-decoration: underline; }
+
+.band { position: relative; overflow: hidden; background: var(--panel); border-bottom: 2px solid var(--magenta); }
+.skyline { position: absolute; right: 0; bottom: 0; width: 56%; height: 110px; opacity: 0.9; }
+.band-inner { position: relative; padding-top: 20px; }
+.repo-name { font-family: var(--head); font-size: 24px; font-weight: 600; }
+.repo-owner { color: var(--muted); font-weight: 400; }
+.slash { color: var(--faint); font-weight: 400; }
+.tabs { display: flex; flex-wrap: wrap; gap: 4px 28px; margin-top: 6px; }
+.tabs a { padding: 12px 0; color: var(--muted); border-bottom: 3px solid transparent; }
+.tabs a[aria-current] { color: var(--text); font-weight: 600; border-bottom-color: var(--yellow); }
+
+/* --- forms and buttons ------------------------------------------------------- */
+
+label { display: block; margin-bottom: 6px; }
+.field {
+  width: 100%;
+  min-height: 48px;
+  padding: 0 14px;
+  border: 1px solid var(--field-line);
+  border-radius: 0;
+  background: var(--ground);
+  color: var(--text);
+}
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  padding: 0 22px;
+  border: 0;
+  background: var(--yellow);
+  color: var(--ground);
+  font-family: var(--head);
+  font-weight: 600;
+  cursor: pointer;
+  clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 12px 100%, 0 calc(100% - 12px));
+}
+/* the cut corners would clip an outline that lies outside */
+.button:focus-visible { outline-offset: -5px; }
+.wide { width: 100%; }
+.line-form { display: flex; flex-wrap: wrap; align-items: end; gap: 16px; }
+.grow { flex: 1 1 220px; min-width: 0; }
+.alert { margin: 0 0 20px; padding: 12px 16px; border-left: 3px solid var(--magenta); background: var(--removed); color: var(--text); }
+
+/* --- panels and lists -------------------------------------------------------- */
+
+.panel { margin-top: 32px; padding: 20px 24px; border: 1px solid var(--line); background: var(--panel); }
+.list { margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); }
+.row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 24px; padding: 18px 16px; }
+.row + .row { border-top: 1px solid var(--line); }
+.row-title { font-size: 18px; font-weight: 600; color: var(--text); }
+.badge { padding: 4px 12px; background: var(--added); color: var(--link); font-weight: 500; }
+
+/* --- the sign-in and sign-up pages ------------------------------------------- */
+
+.split { display: flex; flex-wrap: wrap; min-height: 100vh; }
+.city { position: relative; flex: 1 1 420px; min-width: 0; min-height: 300px; overflow: hidden; }
+.city img { position: absolute; inset: 0; width: 100%; height: 100%; }
+.split-form { display: flex; flex: 1 1 420px; min-width: 0; align-items: center; justify-content: center; padding: 40px 24px; }
+.narrow { width: 100%; max-width: 380px; }
+.narrow .field { margin-bottom: 18px; }
+.narrow .button { margin-top: 6px; }
+.narrow p { margin-top: 20px; }
+.big { margin-bottom: 28px; font-size: 36px; line-height: 1.1; }
+
+/* --- the parts above a list --------------------------------------------------- */
+
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin-bottom: 20px; }
+.bar .bar, .bar h1, .chooser { margin: 0; }
+.heading { justify-content: space-between; margin-bottom: 16px; }
+.chooser { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.chooser label { margin: 0; color: var(--muted); }
+.chooser .field { width: auto; max-width: 100%; min-height: 44px; }
+.button.quiet { min-height: 44px; background: var(--panel-high); color: var(--text); }
+.crumbs { display: flex; flex-wrap: wrap; gap: 0 8px; margin-bottom: 12px; font-size: 18px; }
+
+/* --- the file table ---------------------------------------------------------- */
+
+.scroll { overflow-x: auto; }
+.box { border: 1px solid var(--line); }
+.box-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 24px; padding: 14px 16px; background: var(--panel-high); }
+.plain { color: var(--text); }
+.files { width: 100%; min-width: 560px; border-collapse: separate; border-spacing: 0; }
+.files th, .files td { padding: 12px 16px; text-align: left; font-weight: 400; border-bottom: 1px solid var(--line); }
+.files tr:last-child > * { border-bottom: 0; }
+.files th { width: 36%; }
+.files th a { color: var(--text); font-weight: 500; }
+.files td a { color: var(--muted); }
+.files td.when { width: 200px; color: var(--faint); text-align: right; white-space: nowrap; }
+.entry { display: flex; align-items: center; gap: 10px; }
+.entry svg { flex: none; }
+.hash { font-family: var(--mono); font-size: 14px; }
+.hash.muted { color: var(--muted); }
+.bright { color: var(--text); }
+.below { display: flex; flex-wrap: wrap; gap: 32px; margin-top: 32px; }
+.readme { flex: 999 1 460px; min-width: 0; }
+.copy { flex: 1 1 320px; min-width: 0; }
+
+/* --- code lines and diff rows ------------------------------------------------ */
+
+pre { margin: 0; padding: 14px 16px; overflow-x: auto; background: var(--panel); font-family: var(--mono); font-size: 14px; }
+.wrapped, .command { white-space: pre-wrap; overflow-wrap: anywhere; }
+.command { margin-bottom: 12px; background: var(--panel-high); }
+.meta { display: flex; flex-wrap: wrap; gap: 6px 28px; color: var(--muted); }
+.meta strong { color: var(--text); }
+.message { margin-top: 16px; }
+.summary { margin: 20px 0 0; font-weight: 500; }
+.plus { color: var(--link); }
+.minus { color: var(--removed-text); }
+.file-box { margin-top: 20px; border: 1px solid var(--line); }
+.file-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; padding: 12px 16px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.note { margin: 0; padding: 14px 16px; color: var(--muted); }
+.lines { min-width: max-content; font-family: var(--mono); font-size: 14px; line-height: 24px; }
+.line { display: flex; }
+.number { flex: 0 0 44px; text-align: right; color: var(--faint); }
+.sign { flex: 0 0 32px; text-align: center; }
+.code { white-space: pre; padding-right: 16px; }
+.line.added { background: var(--added); color: var(--link); }
+.line.removed { background: var(--removed); color: var(--removed-text); }
+.hunk { padding: 2px 16px 2px 120px; color: var(--faint); white-space: pre; }
+
+/* --- history rows ------------------------------------------------------------ */
+
+.history { margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); }
+.history li { display: flex; align-items: center; gap: 12px; height: 72px; padding: 0 16px 0 12px; }
+.history svg { flex: none; }
+.history-text { flex: 1 1 auto; min-width: 0; }
+.history-line { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.history-title, .history-who, .branch-mark { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.history-title { min-width: 0; color: var(--text); font-weight: 500; }
+.history-who { color: var(--faint); font-size: 15px; }
+.branch-mark { flex: 0 1 auto; max-width: 40%; padding: 2px 8px; background: var(--panel-high); font-size: 14px; }
+.branch-mark.tone-1 { background: var(--magenta); color: var(--ground); font-weight: 600; }
+.branch-mark.tone-2 { background: var(--yellow); color: var(--ground); font-weight: 600; }
+.pager { display: flex; flex-wrap: wrap; gap: 8px 24px; margin-top: 16px; }
+
+/* --- narrow screens ---------------------------------------------------------- */
+
+@media (max-width: 560px) {
+  .wrap { padding-left: 16px; padding-right: 16px; }
+  h1 { font-size: 28px; }
+  .history .hash { display: none; }  /* the title links to the same commit */
+  .big { font-size: 30px; }
+  .files { min-width: 0; }  /* name and commit fit without the time */
+  .files td.when { display: none; }
+  .files th { width: 48%; }
+  .panel { padding: 16px; }
+  .line-form > * { flex: 1 1 100%; }
+  .skyline { opacity: 0.45; }  /* the tabs run over it here */
+}

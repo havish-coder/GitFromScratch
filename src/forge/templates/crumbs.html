@@ -1,0 +1,5 @@
+<nav class="crumbs" aria-label="Path">
+  {% for text, href in crumbs %}
+  {% if loop.last %}<span aria-current="page">{{ text }}</span>{% else %}<a href="{{ href }}">{{ text }}</a> <span class="slash">/</span>{% endif %}
+  {% endfor %}
+</nav>

@@ -126,6 +126,8 @@ docker compose up -d --wait
 
 ## 6. Who owns what (proposal, not agreed yet)
 
+**Since 2026-12-25:** member 2 also finishes the branch `m6-pages` (`src/forge/web*.py`, `templates/`, `static/`, `tests/test_web_*.py`). The list is in `docs/NEXT.md`.
+
 | | Member 1 (repo owner) | Member 2 (you) |
 |---|---|---|
 | **First** | finish and close M5 | **CI on GitHub** for this repo |

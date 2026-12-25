@@ -1,0 +1,39 @@
+{% extends "repo.html" %}
+{% block title %}{{ commit.subject }}{% endblock %}
+{% block main %}
+<h1>{{ commit.subject }}</h1>
+<div class="meta">
+  <span><strong>{{ commit.author }}</strong>, {{ commit.time }}</span>
+  <span>Commit <span class="hash bright">{{ commit.oid[:12] }}</span></span>
+  {% for short, href in parents %}<span>Parent <a class="hash" href="{{ href }}">{{ short }}</a></span>{% endfor %}
+  <a href="{{ files_url }}">Files at this commit</a>
+</div>
+{% if body %}
+<pre class="wrapped message">
+{{ body }}</pre>
+{% endif %}
+<p class="summary">{{ files|length }} {{ "file" if files|length == 1 else "files" }} changed, {{ added }} {{ "line" if added == 1 else "lines" }} added, {{ removed }} removed</p>
+{% for file in files %}
+<section class="file-box" aria-label="{{ file.path }}">
+  <div class="file-head">
+    <span><strong>{{ file.path }}</strong>{% if file.status %} <span class="muted">({{ file.status }})</span>{% endif %}</span>
+    {% if not file.note %}<span><span class="plus">{{ file.added }} added</span>, <span class="minus">{{ file.removed }} removed</span></span>{% endif %}
+  </div>
+  {% if file.note %}
+  <p class="note">{{ file.note }}</p>
+  {% elif file.lines %}
+  <div class="scroll">
+    <div class="lines">
+      {% for kind, old, new, text in file.lines %}
+      {% if kind == "@" %}
+      <div class="hunk">{{ text }}</div>
+      {% else %}
+      <div class="line{{ ' added' if kind == '+' else ' removed' if kind == '-' else '' }}"><span class="number">{{ old if old is not none }}</span><span class="number">{{ new if new is not none }}</span><span class="sign">{{ kind }}</span><span class="code">{{ text }}</span></div>
+      {% endif %}
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+</section>
+{% endfor %}
+{% endblock %}

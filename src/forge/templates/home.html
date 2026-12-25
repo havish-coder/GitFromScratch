@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Your repositories{% endblock %}
+{% block main %}
+<h1>Your repositories</h1>
+{% if repos %}
+<ul class="list">
+  {% for owner, repo_name, role in repos %}
+  <li class="row">
+    <a class="row-title" href="/{{ owner }}/{{ repo_name }}">{{ owner }}/{{ repo_name }}</a>
+    <span class="badge">{{ "owner" if owner == user.name else role }}</span>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="muted">Nothing here yet. Make your first repository below.</p>
+{% endif %}
+<section class="panel" aria-labelledby="new">
+  <h2 id="new">New repository</h2>
+  {% if message %}<p class="alert" role="alert">{{ message }}</p>{% endif %}
+  <form class="line-form" method="post" action="/new/repo">
+    <div class="grow">
+      <label for="name">Name</label>
+      <input class="field" id="name" name="name" value="{{ name }}" required>
+    </div>
+    <button class="button" type="submit">Create repository</button>
+  </form>
+</section>
+{% endblock %}

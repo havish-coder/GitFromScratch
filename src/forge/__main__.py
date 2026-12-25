@@ -14,6 +14,7 @@ import uvicorn
 from forge import db
 from forge.app import create_app
 from forge.storage import Storage
+from forge.web import create_site
 
 DATA = Path.home() / "tinyforge-data"  # outside the project: no repo is made in there
 
@@ -55,7 +56,7 @@ def serve(root, port):
             # makes `accept` fail once (WinError 64), and the server never listens again.
             # The time limit keeps Ctrl-C from waiting for a half-sent body.
             uvicorn.run(
-                create_app(pool, storage), host="127.0.0.1", port=port,
+                create_site(create_app(pool, storage), pool, storage), host="127.0.0.1", port=port,
                 loop="asyncio:SelectorEventLoop", timeout_graceful_shutdown=5,
             )
         finally:

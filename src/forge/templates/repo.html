@@ -1,0 +1,19 @@
+{# The band and tabs of a repo. Every page about one repo extends this. #}
+{% extends "base.html" %}
+{% block title %}{{ repo.owner }}/{{ repo.name }}{% endblock %}
+{% block band %}
+{% set base = "/" ~ repo.owner ~ "/" ~ repo.name %}
+<div class="band">
+  <img class="skyline" src="/static/skyline.svg" alt="">
+  <div class="wrap band-inner">
+    <div class="repo-name"><span class="repo-owner">{{ repo.owner }}</span> <span class="slash">/</span> {{ repo.name }}</div>
+    <nav class="tabs" aria-label="Repository">
+      <a href="{{ base }}"{% if tab == "files" %} aria-current="page"{% endif %}>Files</a>
+      <a href="{{ base }}/history"{% if tab == "history" %} aria-current="page"{% endif %}>History</a>
+      {% if is_admin %}<a href="{{ base }}/people"{% if tab == "people" %} aria-current="page"{% endif %}>People</a>{% endif %}
+    </nav>
+  </div>
+</div>
+{% endblock %}
+{% block main %}
+{% endblock %}
