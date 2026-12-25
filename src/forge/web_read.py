@@ -5,6 +5,7 @@ stay hidden. The content of a repo is anyone's: no answer uses recursion, sizes 
 up before a large blob is unpacked, and a damaged object is a TgitError.
 """
 
+import functools
 import heapq
 import itertools
 import re
@@ -20,8 +21,10 @@ from tgit.worktree import MAX_FILES, MAX_PATHS
 
 MAX_FILE = 1024 * 1024  # a larger file isn't shown
 LOOK_BACK = 1000  # commits that last_changes looks at
+MAX_READ = 1_000_000  # tree entries that last_changes reads in all
 MAX_ROWS = 3000  # diff rows on one page
 MAX_DIFF = 20 * 1024 * 1024  # bytes of all changed files of one diff
+MAX_LISTED = 1000  # files of one diff that are opened; later ones are only listed
 
 HUNK = re.compile(rb"@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@ ?(.*)")
 
@@ -42,12 +45,14 @@ DiffRow = namedtuple("DiffRow", "kind old new text")
 
 
 def find(repo, at):
-    """The At that `at` names: nothing (HEAD's branch), a branch, or else a full hash that
-    a branch reaches."""
+    """The At that `at` names: nothing (HEAD's branch, or the first branch if that one
+    doesn't exist), a branch, or else a full hash that a branch reaches."""
     if not at:
         branch, commit = read_head(repo)
         if branch and commit:
             return At(branch, commit)
+        for first in branches(repo).items():  # they come in the order of their names
+            return At(*first)
     else:
         tip = branches(repo).get(at)  # a dictionary lookup: no path is built from `at`
         if tip:
@@ -109,30 +114,35 @@ def last_changes(repo, commit, entries):
     Git simplifies history for one path, so it also ignores the other sides of a merge.
     A path is at one commit at a time and only moves to older ones, so it is answered once.
     The newest waiting commit goes first, so paths that meet again travel on as one.
-    Cost: for at most LOOK_BACK commits, the parents and the names still waiting. Each tree
-    is read once and only the names asked for are kept. What isn't answered by then is left
-    out rather than guessed.
+    Cost: for at most LOOK_BACK commits, the parents and the names still waiting. Only the
+    names asked for are kept, and only of the last few trees: neighbouring commits share
+    most of them, so an older one is hardly ever read again. After MAX_READ tree entries the
+    search stops, also between the parents of one commit. What isn't answered by then is
+    left out rather than guessed.
     """
     if not entries:
         return {}
     folder = entries[0].path.rpartition(b"/")[0]
     parts = folder.split(b"/") if folder else []
     wanted = {entry.name for entry in entries} | set(parts)
-    trees, commits = {}, {}  # each object is read once
+    entries_read = 0
 
+    @functools.lru_cache(maxsize=32)
     def tree(oid):
-        if oid not in trees:
-            trees[oid] = {n: e for n, e in _tree(repo, oid).items() if n in wanted}
-        return trees[oid]
+        nonlocal entries_read
+        found = _tree(repo, oid)
+        entries_read += len(found)
+        return {n: e for n, e in found.items() if n in wanted}
 
+    @functools.cache
     def get(oid):
-        if oid not in commits:
-            commits[oid] = read_commit(repo, oid)
-        return commits[oid]
+        """(tree, parents, time) of a commit: its message may be long and isn't kept."""
+        commit = read_commit(repo, oid)
+        return commit.tree, commit.parents, commit.committer.seconds
 
     def listing(oid):
         """The folder as it is in commit `oid`; empty if it isn't a folder there."""
-        found = tree(get(oid).tree)
+        found = tree(get(oid)[0])
         for part in parts:
             mode, child = found.get(part, (None, None))
             if mode != FOLDER_MODE:
@@ -145,11 +155,11 @@ def last_changes(repo, commit, entries):
     def wait(oid, names):
         if oid not in pending:
             pending[oid] = set()
-            heapq.heappush(heap, (-get(oid).committer.seconds, oid))
+            heapq.heappush(heap, (-get(oid)[2], oid))
         pending[oid] |= names
 
     wait(commit, {entry.name for entry in entries})
-    while heap:
+    while heap and entries_read < MAX_READ:
         _, oid = heapq.heappop(heap)
         names = pending.pop(oid)
         if oid not in looked:  # skewed clocks can bring a commit back: it counts once
@@ -157,9 +167,11 @@ def last_changes(repo, commit, entries):
                 continue
             looked.add(oid)
         here = listing(oid)
-        for parent in get(oid).parents:
+        for parent in get(oid)[1]:
             if not names:
                 break
+            if entries_read >= MAX_READ:
+                return result  # a parent not looked at may have the rest unchanged
             there = listing(parent)
             same = names if there is here else {n for n in names if there.get(n) == here[n]}
             if same:
@@ -308,19 +320,21 @@ def changes(repo, old, new):
 
     The idea: trees name their content by hash, so comparing them from the root finds the
     changed files without opening what is equal. Only those are read and diffed, one at a
-    time, and three limits bound the work: a file over MAX_FILE is skipped by its header
+    time, and four limits bound the work: a file over MAX_FILE is skipped by its header
     alone; once the sizes pass MAX_DIFF or the rows pass MAX_ROWS, that file and every
-    later one is only listed. A file that can't fit in the rows left isn't even diffed: it
-    needs at least as many rows as the two differ in lines. Right, because the rows are
-    those of `unified`, which gives Git's hunks. Cost: the changed trees, plus Myers' diff,
-    O((N + M) * D) for files of N and M lines with D edits. The search stops at the rows
-    that are left, so all files of one page together make at most about MAX_ROWS edits.
+    later one is only listed, and so is every file after the first MAX_LISTED. A file that
+    can't fit in the rows left isn't even diffed: it needs at least as many rows as the two
+    differ in lines. Right, because the rows are those of `unified`, which gives Git's
+    hunks. Cost: the changed trees, plus Myers' diff, O((N + M) * D) for files of N and M
+    lines with D edits. The search stops at the rows that are left, so all files of one
+    page together make at most about MAX_ROWS edits.
     """
     trees = [None if oid is None else read_commit(repo, oid).tree for oid in (old, new)]
     result, size_used, rows_used, full = [], 0, 0, False
     for path, pair in sorted(_changed_files(repo, *trees).items()):
         status = "added" if not pair[0] else "deleted" if not pair[1] else "changed"
         note, rows = "too large", []
+        full = full or len(result) >= MAX_LISTED
         if not full:
             sizes = [_size(repo, oid) if oid else 0 for oid in pair]
             if max(sizes) <= MAX_FILE:
