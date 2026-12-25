@@ -4,7 +4,30 @@ Updated 2026-12-25 by member 2. The 12 faults of the review are fixed, each with
 
 ## Member 2: pull requests on the server
 
-The contract is `docs/contracts/m6.md`, agreed on 2026-12-25. Start from an up-to-date `main`, on a new branch. `storage.folder` and `find_access` exist already.
+The contract is `docs/contracts/m6.md`, agreed on 2026-12-25. The work is on the branch `pull-requests`. In every step: failing tests first, then the smallest code, then a commit and an explanation.
+
+**First pull request: the parts that change nothing for users yet**
+
+| Step | What | Checked by |
+|---|---|---|
+| 1 | The merge rules: `blocked` in `protection.py` | every row of section 5, without a database or files |
+| 2 | `compare` in `pulls.py`: clean or conflicts, which files, ahead and behind | real Git |
+| 3 | `merge_commit`, and `person` in `tgit/history.py` | `git fsck` |
+| 4 | The five tables and `pulls_db.py` | a real PostgreSQL |
+
+**Second pull request: the parts that make it work**
+
+| Step | What | Checked by |
+|---|---|---|
+| 5 | Open, list, show, comment, review, close | every role; approvals going stale |
+| 6 | Merge and `settle` | a stop after each step of section 6, then a restart |
+| 7 | The protection of `main`, and the message in `tgit` | pushes, forced pushes, admins |
+| 8 | Many people at once | races between merges, pushes, closes and the protection |
+| 9 | Stories A, B and C | `test_story_pulls.py` |
+
+**Watch out**
+- `recording` must commit what `settle` repaired **before** the push moves `main`. In one transaction with the log row, a failed commit after a forced push would hide a merge that did happen.
+- Tests that call `storage.push` themselves change with it, because `record` gets the current commit.
 
 ## Member 1
 
