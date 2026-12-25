@@ -225,14 +225,22 @@ def signed_in_as(site, token):
     return reply.status == 404
 
 
-def assert_redirect(reply, location):
+def check_303(reply):
     assert reply.status == 303, (reply.status, reply.body[:500])
+    assert reply.headers["content-security-policy"] == CSP
+    assert reply.headers["x-content-type-options"] == "nosniff"
+    assert reply.headers["referrer-policy"] == "same-origin"
+    assert reply.headers["cache-control"] == "no-store"
+
+
+def assert_redirect(reply, location):
+    check_303(reply)
     assert reply.headers["location"] == location
 
 
 def assert_to_login(reply, wanted=None):
     """303 to /login, with `next` = wanted, or (None) without any `next`."""
-    assert reply.status == 303, (reply.status, reply.body[:500])
+    check_303(reply)
     url = urlsplit(reply.headers["location"])
     assert (url.scheme, url.netloc, url.path) == ("", "", "/login")
     assert parse_qs(url.query).get("next") == (None if wanted is None else [wanted])
@@ -539,6 +547,15 @@ def test_a_post_from_another_origin_is_403_and_changes_nothing(site, pool, stage
         assert "set-cookie" not in reply.headers, origin
         assert snapshot(pool) == before, origin
     assert signed_in_as(site, stage)
+
+
+@pytest.mark.parametrize("path", POSTS)
+def test_signed_out_a_post_from_another_origin_is_403_too(site, pool, stage, path):
+    before = snapshot(pool)
+    for origin in (None, "null", "http://evil.example"):
+        reply = check_page(post(site, path, VALID[path], origin=origin), 403)
+        assert "set-cookie" not in reply.headers
+    assert snapshot(pool) == before
 
 
 @pytest.mark.parametrize("path", POSTS)
@@ -902,8 +919,7 @@ def test_static_files_are_ours_and_have_their_headers(site):
      "/static/%00"],
 )
 def test_nothing_outside_the_static_folder_is_served(site, account, path):
-    reply = get(site, path, account("ada"))
-    assert reply.status == 404
+    reply = check_page(get(site, path, account("ada")), 404)
     for hint in (b"import ", b"[project]", b"[fonts]"):
         assert hint not in reply.body
 
@@ -923,7 +939,8 @@ def test_an_unknown_address_is_a_404_page(site, stage, path):
     [("PUT", "/login"), ("DELETE", "/login"), ("GET", "/logout"), ("GET", "/new/repo"),
      ("HEAD", "/new/repo"), ("PUT", "/new/repo"), ("POST", "/"),
      ("DELETE", "/"), ("DELETE", "/ada/shop"), ("POST", "/ada/shop"),
-     ("POST", "/ada/shop/history"), ("PUT", PEOPLE)],
+     ("POST", "/ada/shop/history"), ("PUT", PEOPLE),
+     ("POST", "/static/style.css"), ("DELETE", "/static/zqnothing.css")],
 )
 def test_a_wrong_method_is_a_405_page_for_everybody(site, pool, stage, method, path):
     before = snapshot(pool)

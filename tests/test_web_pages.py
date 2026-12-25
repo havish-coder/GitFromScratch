@@ -14,6 +14,8 @@ from urllib.parse import parse_qs, quote, urlencode, urljoin, urlsplit
 
 import pytest
 
+from conftest import run_git
+
 pytest_plugins = ["forge_fixtures"]
 
 CSP = (
@@ -278,13 +280,15 @@ def put_tree(repo, files):
 
 
 def commit(repo, files, *parents, message=b"zqmessage", author=b"Grace Zq <grace@example.com>",
-           when=NOON, offset=b"+0530"):
+           when=NOON, offset=b"+0530", stored=None):
+    """`when` is the author's time. The committer's is the same, or `stored`."""
     from tgit import objects
 
     who = b"%s %d %s" % (author, when, offset)
+    whose = b"%s %d %s" % (author, when if stored is None else stored, offset)
     lines = [b"tree " + put_tree(repo, files).encode()]
     lines += [b"parent " + parent.encode() for parent in parents]
-    lines += [b"author " + who, b"committer " + who, b"", message, b""]
+    lines += [b"author " + who, b"committer " + whose, b"", message, b""]
     return objects.write_object(repo, "commit", b"\n".join(lines))
 
 
@@ -974,7 +978,8 @@ def test_a_commit_says_what_its_totals_leave_out(site, account, monkeypatch):
     assert line == "1 file changed, 0 lines added, 0 removed, not counting 1 file that is not shown"
     many = {b"a": b"1\n", b"bin": b"\0", b"zqc": b"3\n", b"zqd": b"4\n", b"zqe": b"5\n"}
     line, _, _ = summary(many)
-    assert line == "5 files changed, 4 lines added, 0 removed, not counting 1 file that is not shown"
+    assert line == (
+        "5 files changed, 4 lines added, 0 removed, not counting 1 file that is not shown")
     monkeypatch.setattr(web_read, "MAX_LISTED", 3)
     line, text, _ = summary(many)
     assert line == (
@@ -1099,3 +1104,108 @@ def test_lanes_from_the_12th_on_share_the_12th(site, account):
         assert len(set(paths)) == len(paths), "a path is drawn twice"
         for shape, _ in paths:
             assert all(0 < end[0] <= twelfth for end in ends(shape)), shape
+
+
+# --- small things that are easy to get wrong ----------------------------------------------
+
+
+def test_the_time_shown_is_the_authors(site, account):
+    token = account("ada")
+    repo = new_repo(site, token)
+    oid = commit(repo, {b"f": b"1\n"}, stored=NOON + 24 * 60 * 60)  # as after a rebase
+    branch(repo, "main", oid)
+    for page, times in [(SHOP, 2), (f"{SHOP}/history", 1), (commit_url(oid), 1)]:
+        text = words(see(site, page, token))
+        assert text.count(SHOWN) == times and "25 Dec" not in text, page
+
+
+def test_hunk_headers_and_line_numbers_are_those_of_git(site, account):
+    token = account("ada")
+    repo = new_repo(site, token)
+    old = [b"line %d\n" % n for n in range(1, 121)]
+    new = old[:4] + [b"added\n"] * 3 + old[4:36] + [b"third\n"]  # this hunk crosses line 40
+    new += old[37:59] + [b"other\n"] + old[60:99] + old[101:]
+    one = commit(repo, {b"long": b"".join(old), b"short": b"a\n", b"gone": b"x\n"})
+    two = commit(repo, {b"long": b"".join(new), b"short": b"b\n", b"new": b"y\n"}, one)
+    branch(repo, "main", two)
+    diff = run_git("diff", "--no-indent-heuristic", one, two, cwd=repo).decode()
+    headers = re.findall(r"^@@ .*", diff, re.MULTILINE)
+    assert "@@ -1 +1 @@" in headers and "@@ -0,0 +1 @@" in headers and len(headers) == 7
+
+    # Git's own numbers: count from each header on, as `patch` does
+    expected, a, b = [], 0, 0
+    for line in diff.splitlines():
+        if line.startswith("@@"):
+            a, b = (int(n) for n in re.match(r"@@ -(\d+)\S* \+(\d+)", line).groups())
+        elif line[0] in " +-" and not line.startswith(("+++", "---")):
+            expected.append((str(a) if line[0] != "+" else "", str(b) if line[0] != "-" else "",
+                             line[0], line[1:]))
+            a, b = a + (line[0] != "+"), b + (line[0] != "-")
+
+    root = tree(see(site, commit_url(two), token))
+    named = [(n.attrs.get("class", "").split()[:1], n) for n in root.all("div")]
+    assert [n.text() for kind, n in named if kind == ["hunk"]] == headers
+    rows = [tuple(cell.text() for cell in n.all("span")) for kind, n in named if kind == ["line"]]
+    assert rows == expected
+
+
+def test_newer_commits_leads_to_the_page_before(site, account, monkeypatch):
+    from forge import web
+
+    monkeypatch.setattr(web, "PAGE", 2)
+    token = account("ada")
+    repo = new_repo(site, token)
+    made = []
+    for n in range(7):
+        made.append(commit(repo, {b"n": b"%d\n" % n}, *made[-1:], when=NOON + n))
+    branch(repo, "main", made[-1])
+    branch(repo, "trunk", made[-1])
+    made.reverse()
+
+    def newer(reply, page):
+        return [u for n, u in links(reply, page) if n.text() == "Newer commits"]
+
+    page = f"{SHOP}/history?at=trunk&skip=6"
+    for skip in (4, 2, 0):
+        (page,) = newer(see(site, page, token), page)
+        assert query(page)["at"] == ["trunk"]
+        reply = see(site, page, token)
+        assert commit_links(reply, page) == made[skip:skip + 2]
+    assert newer(reply, page) == []
+
+
+def test_a_plus_in_a_name_is_not_a_space(site, account):
+    token = account("ada")
+    repo = new_repo(site, token)
+    branch(repo, "main", commit(repo, {b"zq+a": b"zqplus\n", b"zq a": b"zqspace\n",
+                                       b"d+e/in": b"zqin\n"}))
+    top = see(site, SHOP, token)
+    for name, content in [(b"zq+a", "zqplus"), (b"zq a", "zqspace")]:
+        _, url = entry_link(top, SHOP, name)
+        assert content in words(see(site, url, token))
+    _, url = entry_link(top, SHOP, b"d+e")
+    _, url = entry_link(see(site, url, token), url, b"in")
+    assert "zqin" in words(see(site, url, token))
+
+
+def test_a_character_that_turns_the_text_around_is_written_out(site, account):
+    token = account("ada")
+    repo = new_repo(site, token)
+    turn = "\u202e".encode()
+    oid = commit(repo, {b"zqname" + turn + b"gpj": b"zqline" + turn + b"end\n"},
+                 message=b"zqtitle" + turn + b"end\n\nzqbody" + turn + b"end",
+                 author=b"zqwho" + turn + b"end <a@example.com>")
+    branch(repo, "main", oid)
+    branch(repo, "zqbranch\u202eend", oid)
+    file = f"{SHOP}?path=zqname%E2%80%AEgpj"
+    for page, wanted in [
+        (SHOP, ["zqname", "zqtitle", "zqwho", "zqbranch"]),
+        (file, ["zqname", "zqline"]),
+        (f"{SHOP}/history", ["zqtitle", "zqwho", "zqbranch"]),
+        (commit_url(oid), ["zqname", "zqline", "zqtitle", "zqbody", "zqwho"]),
+    ]:
+        reply = see(site, page, token)
+        text = "".join(data_of(reply))
+        assert "\u202e" not in text, page
+        for word in wanted:
+            assert word + "\\u202e" in text, (page, word)
