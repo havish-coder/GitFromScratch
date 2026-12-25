@@ -31,7 +31,7 @@ Only one writer per set of files at a time. The orchestrator owns the plan, the 
 
 ## Current milestone
 
-**M5: Forge server, `clone`, `fetch`, `push`, `pull`**. The interfaces are in `docs/contracts/m5.md`; only the orchestrator changes them. The M2, M3 and M4 grills are still owed. The M0 and M1 grills ended early at the user's request. Their revisit items are in `docs/PROGRESS.md`. See `docs/PROGRESS.md` for status and `docs/DECISIONS.md` for every design decision (ADRs).
+**M6: web pages (member 1) and pull requests (member 2).** Our part 1 is sign in, files, history and commits: contract `docs/contracts/m6-web.md`, ADR-017. The pull request contract is `docs/contracts/m6.md`, once merged. The M2 to M5 grills are still owed, and the M0 and M1 grills ended early at the user's request; their revisit items are in `docs/PROGRESS.md`. See `docs/PROGRESS.md` for status and `docs/DECISIONS.md` for every design decision (ADRs).
 
 ## Stack (ADR-001)
 

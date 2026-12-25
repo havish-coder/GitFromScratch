@@ -1,0 +1,35 @@
+{% extends "repo.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block main %}
+<div class="bar heading">
+  <h1>{{ title }}</h1>
+  <div class="bar">
+    {% include "chooser.html" %}
+    {% if every %}<a href="{{ one_url }}">One branch</a>{% else %}<a href="{{ all_url }}">All branches</a>{% endif %}
+  </div>
+</div>
+{% if rows %}
+<ol class="history">
+  {% for row in rows %}
+  <li>
+    <svg aria-hidden="true" width="{{ width }}" height="72" viewBox="0 0 {{ width }} 72" fill="none" stroke-width="3">
+      {% for shape, colour in row.paths %}<path d="{{ shape }}" stroke="{{ colour }}"/>{% endfor %}
+      <circle cx="{{ row.node }}" cy="36" r="6" fill="#0A0A12" stroke="{{ row.colour }}"/>
+    </svg>
+    <div class="history-text">
+      <div class="history-line">
+        <a class="history-title" href="{{ row.href }}">{{ row.subject }}</a>
+        {% for label in row.labels %}<span class="branch-mark tone-{{ row.tone }}">{{ label }}</span>{% endfor %}
+      </div>
+      <div class="history-who">{{ row.author }}, {{ row.time }}</div>
+    </div>
+    <a class="hash" href="{{ row.href }}">{{ row.oid[:7] }}</a>
+  </li>
+  {% endfor %}
+</ol>
+{% endif %}
+<p class="pager muted">
+  {% if newer %}<a href="{{ newer }}">Newer commits</a>{% endif %}
+  {% if older %}<a href="{{ older }}">Older commits</a>{% else %}<span>{{ "These are the first commits: nothing is older." if rows else "There are no commits here." }}</span>{% endif %}
+</p>
+{% endblock %}

@@ -1,0 +1,19 @@
+{% extends "repo.html" %}
+{% block main %}
+<div class="bar">{% include "chooser.html" %}</div>
+{% include "crumbs.html" %}
+<section class="file-box" aria-label="{{ name }}">
+  <div class="file-head"><strong>{{ name }}</strong> <span class="muted">{{ size }} bytes</span></div>
+  {% if note %}
+  <p class="note">{{ note }}</p>
+  {% else %}
+  <div class="scroll">
+    <div class="lines">
+      {% for line in lines %}
+      <div class="line"><span class="number">{{ loop.index }}</span><span class="sign"></span><span class="code">{{ line }}</span></div>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

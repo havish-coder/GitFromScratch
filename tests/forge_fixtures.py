@@ -291,3 +291,17 @@ def shop(server, account, tmp_path):
 def make_shop(account, tmp_path):
     """For a server that had to be made first."""
     return lambda server: Shop(server, account, tmp_path / "work")
+
+
+@pytest.fixture
+def site(pool, tmp_path):
+    """Like `server`, with the web pages around the API."""
+    from forge.app import create_app
+    from forge.storage import Storage
+    from forge.web import create_site
+
+    root = tmp_path / "data"
+    root.mkdir(exist_ok=True)
+    storage = Storage(root)
+    with _serving(create_site(create_app(pool, storage), pool, storage)) as port:
+        yield Server(port, storage, pool, root)

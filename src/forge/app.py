@@ -194,6 +194,14 @@ def check_role(conn, repo, user, needed):
     return role
 
 
+def find_access(pool, owner, name, user, needed):
+    """Access to owner/name for `user`, or 404 or 403. The API and the pages both ask here."""
+    with pool.connection() as conn:
+        repo = db.find_repo(conn, owner, name)
+        role = check_role(conn, repo, user, needed)
+    return Access(user, repo, role)
+
+
 # --- the app ---------------------------------------------------------------------
 
 
@@ -220,10 +228,7 @@ def create_app(pool, storage):
 
     def access(needed):
         def check(owner: str, name: str, user=Depends(current_user)):
-            with pool.connection() as conn:
-                repo = db.find_repo(conn, owner, name)
-                role = check_role(conn, repo, user, needed)
-            return Access(user, repo, role)
+            return find_access(pool, owner, name, user, needed)
 
         return check
 

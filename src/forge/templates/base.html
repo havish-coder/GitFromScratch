@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}TinyForge{% endblock %}</title>
+<link rel="stylesheet" href="/static/style.css">
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+</head>
+<body>
+{% block body %}
+<header class="top">
+  <div class="wrap top-row">
+    <a class="logo" href="/"><img src="/static/icon.svg" alt="" width="22" height="22">TinyForge</a>
+    {% if user %}
+    <form class="top-user" method="post" action="/logout">
+      <span>{{ user.name }}</span>
+      <button class="link-button" type="submit">Sign out</button>
+    </form>
+    {% endif %}
+  </div>
+</header>
+{% block band %}{% endblock %}
+<main class="wrap page">
+{% block main %}{% endblock %}
+</main>
+{% endblock %}
+</body>
+</html>

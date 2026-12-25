@@ -26,6 +26,10 @@ def split_lines(data):
     return [line + b"\n" for line in whole] + ([rest] if rest else [])
 
 
+class TooDifferent(Exception):
+    """The two texts differ in more places than the caller allows."""
+
+
 def is_binary(data):
     return b"\0" in data[:BINARY_WINDOW]
 
@@ -33,13 +37,14 @@ def is_binary(data):
 # --- the edit script -----------------------------------------------------------
 
 
-def compare(old, new):
+def compare(old, new, limit=None):
     """The shortest edit script as [(mark, line)], mark b" ", b"-" or b"+" (see _kept for
     very different files).
 
-    Within one change, all "-" lines come before all "+" lines.
+    Within one change, all "-" lines come before all "+" lines. With a `limit`, TooDifferent
+    is raised once the search has made more edits than that, so its time is bounded.
     """
-    deleted, inserted = _changed(old, new)
+    deleted, inserted = _changed(old, new, limit)
     # In this order, as Git: the old file beside the new one as searched, then the new file
     # beside the finished old one.
     deleted = _slide(old, deleted, inserted)
@@ -60,7 +65,7 @@ def compare(old, new):
     return script
 
 
-def _changed(old, new):
+def _changed(old, new, limit):
     """Two lists of flags: is line i of old deleted, is line j of new inserted?
 
     Before the search, what needs no searching is taken away. None of it can make the
@@ -86,12 +91,12 @@ def _changed(old, new):
     # Every line between the common start and end is changed, unless the search keeps it.
     deleted = [start <= i < len(old) - end for i in range(len(old))]
     inserted = [start <= j < len(new) - end for j in range(len(new))]
-    for x, y in _kept([a[i] for i in from_a], [b[j] for j in from_b]):
+    for x, y in _kept([a[i] for i in from_a], [b[j] for j in from_b], limit):
         deleted[start + from_a[x]] = inserted[start + from_b[y]] = False
     return deleted, inserted
 
 
-def _kept(a, b):
+def _kept(a, b, limit):
     """The pairs (x, y), a[x] == b[y], that the script keeps.
 
     One search is enough for up to MAX_EDITS edits. After that, what it found is taken and
@@ -99,9 +104,12 @@ def _kept(a, b):
     it can be many times longer if a block of more than MAX_EDITS lines has moved.
     """
     pairs = []
-    x = y = 0
+    x = y = edits = 0
     while x < len(a) and y < len(b):
         steps, more_x, more_y = _search(a[x:], b[y:])
+        edits += len(steps)
+        if limit is not None and edits > limit:
+            raise TooDifferent
         pairs += [(x + i, y + j) for i, j in _walk_back(steps, more_x, more_y)]
         x, y = x + more_x, y + more_y
     return pairs
@@ -233,10 +241,11 @@ def _slide(lines, changed, other):
 # --- hunks ---------------------------------------------------------------------
 
 
-def unified(old, new):
-    """The hunks of `git diff` that turn `old` into `new`; b"" if they are equal."""
+def unified(old, new, limit=None):
+    """The hunks of `git diff` that turn `old` into `new`; b"" if they are equal. `limit` is
+    for `compare`."""
     old_lines = split_lines(old)
-    script = compare(old_lines, split_lines(new))
+    script = compare(old_lines, split_lines(new), limit)
     out = []
     at = i = j = 0  # script[at] comes after i lines of old and j lines of new
     searched, heading = 0, b""  # no line of old below `searched` has been looked at

@@ -353,6 +353,31 @@ Skipped as a separate step at the user's request. Depth is calibrated during eac
 
 **Trade-off.** Clearly more usage than one team. The time saved is limited by the steps that must wait: the contract, joining the parts, and the final checks. A wrong contract costs three teams at once, so it is written and checked first.
 
+## ADR-017: The web pages, part 1 (2026-12-25, M6 plan)
+
+**Context.** The server has only a JSON API. M6 adds web pages: ours first (sign in, files, history, commits), then the pages for member 2's pull requests. The interfaces are in `docs/contracts/m6-web.md`. The user approved the plan and the cyberpunk design.
+
+**Decision.**
+1. **The server builds the pages** with Jinja templates (closes the open item in ADR-001). No JavaScript in part 1.
+2. **The pages are an app of their own** beside the API, in the same process. `/api` stays as it is.
+3. **The browser's cookie holds the same token** as `tgit login`. `/api` ignores cookies.
+4. **Every form checks the `Origin` header,** not only `SameSite`.
+5. **One function decides about access,** for the API and the pages.
+6. **"Last changed by" is computed,** as `git log -1 -- <path>` does, for at most 1,000 commits back.
+7. **Our own lanes for the branch lines** instead of the text graph of `tgit log --graph`.
+8. **Fonts and styles come from our server.** The pages load nothing from outside.
+
+**Why.**
+- Choice 1: one language, and HTML that works without a build step.
+- Choice 4: browsers ignore the port when they decide which cookies to send. On `127.0.0.1` every other local server counts as the same site.
+- Choice 5: two copies of an access rule drift apart, and the difference is a leak.
+- Choice 7: the text graph moves lanes sideways to save width. Drawn lines are easier to follow when a branch keeps its lane.
+
+**Trade-off.**
+- One more package on the server (`jinja2`).
+- "Last changed" and the history read many commits for each page. That is fine at our size.
+- README files are shown as plain text.
+
 ## ADR-030: Tests run on GitHub for every push and pull request (2026-12-24, HANDOVER task 1)
 
 **Context.** Two members change the code. Until now the tests ran only when somebody started them, and the result depended on that computer: an older Git (2.47) made 46 tests fail, and Windows without long paths made 3 fail.

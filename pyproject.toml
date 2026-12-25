@@ -10,7 +10,7 @@ requires-python = ">=3.13"
 
 [project.optional-dependencies]
 dev = ["pytest", "httpx"]
-server = ["fastapi", "uvicorn", "psycopg[binary,pool]"]
+server = ["fastapi", "uvicorn", "psycopg[binary,pool]", "jinja2"]
 
 [project.scripts]
 tgit = "tgit.cli:main"
@@ -19,7 +19,7 @@ tgit = "tgit.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-forge = ["schema.sql"]
+forge = ["schema.sql", "templates/*", "static/*", "static/fonts/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -1,0 +1,52 @@
+{% extends "repo.html" %}
+{% block main %}
+<div class="bar">
+  {% include "chooser.html" %}
+  <span class="muted">{{ branch_count }} {{ "branch" if branch_count == 1 else "branches" }}</span>
+</div>
+{% if crumbs|length > 1 %}{% include "crumbs.html" %}{% endif %}
+<div class="box">
+  <div class="box-head">
+    <span><strong>{{ tip.author }}</strong> &nbsp;<a class="plain" href="{{ tip.href }}">{{ tip.subject }}</a></span>
+    <span class="muted"><a class="hash muted" href="{{ tip.href }}">{{ tip.oid[:7] }}</a> &nbsp;{{ tip.time }}</span>
+  </div>
+  <div class="scroll">
+    <table class="files">
+      <tbody>
+        {% for row in rows %}
+        <tr>
+          <th scope="row">
+            <span class="entry">
+              {% if row.is_folder %}
+              <svg role="img" aria-label="folder" width="18" height="18" viewBox="0 0 18 18"><path d="M1.5 4h5l1.6 2H16.5v8.5h-15z" fill="#FCEE0A"/></svg>
+              {% else %}
+              <svg role="img" aria-label="file" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="#9C9FC2" stroke-width="1.5"><path d="M4 1.8h6.5L14 5.3v11H4z"/><path d="M10.3 2v3.5H14"/></svg>
+              {% endif %}
+              <a href="{{ row.href }}">{{ row.name }}</a>
+            </span>
+          </th>
+          <td>{% if row.last %}<a href="{{ row.last.href }}">{{ row.last.subject }}</a>{% endif %}</td>
+          <td class="when">{% if row.last %}{{ row.last.time }}{% endif %}</td>
+        </tr>
+        {% else %}
+        <tr><td>This folder is empty.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+<div class="below">
+  {% if readme is not none %}
+  <section class="readme" aria-labelledby="readme">
+    <h2 id="readme">README.md</h2>
+<pre class="wrapped">
+{{ readme }}</pre>
+  </section>
+  {% endif %}
+  <section class="copy" aria-labelledby="copy">
+    <h2 id="copy">Get a copy</h2>
+<pre class="command">tgit clone {{ clone }}</pre>
+    <p class="muted">You can {{ "write to" if can_write else "read" }} this repository.</p>
+  </section>
+</div>
+{% endblock %}
