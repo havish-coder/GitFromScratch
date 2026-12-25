@@ -126,6 +126,7 @@ label { display: block; margin-bottom: 6px; }
   border: 0;
   background: var(--yellow);
   color: var(--ground);
+  font-family: var(--head);
   font-weight: 600;
   cursor: pointer;
   clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 12px 100%, 0 calc(100% - 12px));
@@ -236,6 +237,9 @@ pre { margin: 0; padding: 14px 16px; overflow-x: auto; background: var(--panel);
   h1 { font-size: 28px; }
   .history .hash { display: none; }  /* the title links to the same commit */
   .big { font-size: 30px; }
+  .files { min-width: 0; }  /* name and commit fit without the time */
+  .files td.when { display: none; }
+  .files th { width: 48%; }
   .panel { padding: 16px; }
   .line-form > * { flex: 1 1 100%; }
   .skyline { opacity: 0.45; }  /* the tabs run over it here */
