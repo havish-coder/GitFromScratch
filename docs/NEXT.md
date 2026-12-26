@@ -12,7 +12,7 @@ The contract is `docs/contracts/m6.md`, agreed on 2026-12-25. The work is on the
 |---|---|---|
 | 1 ✅ | The merge rules: `blocked` in `protection.py` | every row of section 5, without a database or files |
 | 2 ✅ | `compare` in `pulls.py`: clean or conflicts, which files, ahead and behind | real Git |
-| 3 | `merge_commit`, and `person` in `tgit/history.py` | `git fsck` |
+| 3 ✅ | `merge_commit`, and `person` in `tgit/history.py` | `git fsck` |
 | 4 | The five tables and `pulls_db.py` | a real PostgreSQL |
 
 **Second pull request: the parts that make it work**

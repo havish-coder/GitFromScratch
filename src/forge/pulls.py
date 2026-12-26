@@ -1,18 +1,20 @@
-"""Pull requests: what a source branch would do to main.
+"""Pull requests: what a source branch would do to main, and the commit that merges it.
 
 The invariant: comparing only reads. Its answer depends on the two commits alone, so it
-stays right for ever, and it is made outside every lock.
+stays right for ever. Making the merge commit only adds objects, the commit last, and moves
+no branch. So both are done outside every lock, and what isn't used in the end does no harm.
 """
 
+import time
 from collections import namedtuple
 
 from forge.web_read import blob_size
 from tgit import transfer
 from tgit.diff import TooDifferent, is_binary, split_lines
 from tgit.diff import compare as compare_lines
-from tgit.history import merge_bases, walk
+from tgit.history import commit_content, merge_bases, walk
 from tgit.merge import merge_files
-from tgit.objects import read_blob
+from tgit.objects import read_blob, write_object, write_tree
 from tgit.repo import TgitError
 from tgit.worktree import commit_files
 
@@ -43,6 +45,28 @@ def compare(repo, main, head):
             conflicts = [path.decode("utf-8") for path in sorted(merged.conflicts)]
             merge = "conflicts" if conflicts else "clean"
     return Comparison(merge, conflicts, len(theirs - ours), len(ours - theirs), base)
+
+
+def merge_commit(repo, main, head, number, source, title, user):
+    """Store the merge of `head` into `main`, made by `user`, and return its hash.
+
+    It has two parents also where a fast-forward would do, so the history shows the pull
+    request. Only for what `compare` calls clean: anything else is a TgitError, and then
+    nothing is stored.
+    """
+    bases = merge_bases(repo, main, head)
+    merged = None
+    if len(bases) == 1 and bases[0] != head:
+        merged = merge_snapshots(repo, bases[0], main, head)
+    if not merged or merged.conflicts:
+        raise TgitError(f"{head} can't be merged into {main}")
+    for data in merged.blobs.values():
+        write_object(repo, "blob", data)
+    tree = write_tree(repo, merged.files)
+    person = f"{user.name} <{user.name}@users.tinyforge.invalid> {int(time.time())} +0000"
+    message = f"Merge pull request #{number} from {source}\n\n{title}"
+    return write_object(
+        repo, "commit", commit_content(repo, tree, [main, head], message, person))
 
 
 def merge_snapshots(repo, *commits):

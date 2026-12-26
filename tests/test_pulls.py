@@ -1,4 +1,5 @@
-"""M6: `forge.pulls`, comparing a source branch with main (m6.md, sections 4 and 8).
+"""M6: `forge.pulls`, comparing a source branch with main and merging it (m6.md, sections 4,
+6 and 8).
 
 Real Git is the answer key: `git merge-tree` says what conflicts, `git rev-list` how far
 ahead and behind, `git merge-base` the base. Every repo is as our server has it: bare, with
@@ -7,6 +8,7 @@ loose objects and ref files.
 
 import random
 import stat
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -271,3 +273,135 @@ def test_damage_is_a_fault_and_not_impossible(tmp_path, part, how):
         loose.write_bytes(data[: len(data) - 6])
     with pytest.raises(TgitError):
         compare(repo, oids["m"], oids["s"])
+
+
+# --- the merge commit ---------------------------------------------------------------
+
+
+def merge_commit(repo, main, head, number=3, source="story-a", title="Story A", name="ada"):
+    from forge import db, pulls
+
+    return pulls.merge_commit(repo, main, head, number, source, title, db.User(7, name))
+
+
+def git_makes(repo, main, head, message, name, seconds):
+    """The hash of the same merge, made by real Git alone."""
+    tree = run_git("merge-tree", "--write-tree", "-X", "no-renames",
+                   "-X", "diff-algorithm=myers", main, head, cwd=repo).decode().split()[0]
+    who = {f"GIT_{role}_{field}": value for role in ("AUTHOR", "COMMITTER") for field, value in [
+        ("NAME", name), ("EMAIL", f"{name}@users.tinyforge.invalid"),
+        ("DATE", f"{seconds} +0000")]}
+    return run_git("commit-tree", tree, "-p", main, "-p", head, cwd=repo, env=who,
+                   input=message.encode()).decode().strip()
+
+
+def objects_of(repo):
+    return {path for path in (repo / "objects").rglob("*") if path.is_file()}
+
+
+CLEAN = [name for name, case in CASES.items() if case[2] == "clean"]
+
+
+@pytest.mark.parametrize("name", CLEAN)
+def test_the_merge_commit_is_the_one_git_makes(cases, name):
+    repo, oids = cases
+    n = list(CASES).index(name)
+    main, head = oids[f"m{n}"], oids[f"s{n}"]
+    before = int(time.time())
+    made = merge_commit(repo, main, head)
+    after = int(time.time())
+    assert repo / "objects" / made[:2] / made[2:] in objects_of(repo)  # before Git makes it too
+    seconds = int(run_git("show", "-s", "--format=%ct", made, cwd=repo))
+    assert before <= seconds <= after
+    message = "Merge pull request #3 from story-a\n\nStory A\n"
+    assert git_makes(repo, main, head, message, "ada", seconds) == made
+
+
+def test_all_it_needs_is_stored_and_git_finds_no_fault(tmp_path):
+    main = {b"d/e/f": lines(l1=b"m"), b"g": b"g\n"}
+    source = {b"d/e/f": lines(l15=b"s"), b"new/x": b"x\n"}
+    repo, oids = build(
+        tmp_path / "r",
+        [("base", "", {b"d/e/f": lines()}), ("m", "base", main), ("s", "base", source)],
+        {"main": "m", "s": "s"})
+    branches = {path: path.read_bytes() for path in (repo / "refs").rglob("*") if path.is_file()}
+    made = merge_commit(repo, oids["m"], oids["s"])
+    assert {path: path.read_bytes() for path in branches} == branches, "it moves no branch"
+    (repo / "refs" / "heads" / "main").write_bytes(made.encode() + b"\n")
+    assert run_git("fsck", "--strict", "--full", cwd=repo) == b""
+    assert run_git("show", f"{made}:d/e/f", cwd=repo) == lines(l1=b"m", l15=b"s")
+    assert run_git("ls-tree", "-r", "--name-only", made, cwd=repo).split() == [
+        b"d/e/f", b"g", b"new/x"]
+    assert compare(repo, made, oids["s"]).merge == "nothing", "main has all of the source now"
+
+
+def test_it_has_two_parents_also_where_a_fast_forward_would_do(shapes):
+    repo, oids = shapes
+    made = merge_commit(repo, oids["b"], oids["s2"])
+    assert run_git("show", "-s", "--format=%P", made, cwd=repo).decode().split() == [
+        oids["b"], oids["s2"]]
+    assert rev(repo, made + "^{tree}") == rev(repo, oids["s2"] + "^{tree}")
+
+
+@pytest.mark.parametrize("number, source, title, name", [
+    (1, "feature/caf\u00e9", "Caf\u00e9 \U0001f600 100%", "bob-2"),
+    (2_000_000_000, "#1", "# not a comment", "a.b_c"),
+])
+def test_the_message_and_the_person(shapes, number, source, title, name):
+    repo, oids = shapes
+    made = merge_commit(repo, oids["c"], oids["s2"], number, source, title, name)
+    seconds = int(run_git("show", "-s", "--format=%ct", made, cwd=repo))
+    message = f"Merge pull request #{number} from {source}\n\n{title}\n"
+    assert git_makes(repo, oids["c"], oids["s2"], message, name, seconds) == made
+
+
+def test_the_servers_own_git_settings_are_not_used(shapes, monkeypatch):
+    for role in ("AUTHOR", "COMMITTER"):
+        monkeypatch.setenv(f"GIT_{role}_NAME", "the server")
+        monkeypatch.setenv(f"GIT_{role}_EMAIL", "server@example.com")
+        monkeypatch.setenv(f"GIT_{role}_DATE", "1 +0530")
+    repo, oids = shapes
+    made = merge_commit(repo, oids["c"], oids["s2"])
+    told = run_git("show", "-s", "--format=%an|%ae|%cn|%ce|%ad|%cd", "--date=format:%z", made,
+                   cwd=repo).decode().strip()
+    person = "ada|ada@users.tinyforge.invalid"
+    assert told == f"{person}|{person}|+0000|+0000"
+    assert int(run_git("show", "-s", "--format=%at", made, cwd=repo)) > 1_700_000_000
+
+
+@pytest.mark.parametrize("main, head", [("s2", "b"), ("b", "b"), ("x", "y"), ("b", "lone")])
+def test_what_cannot_be_merged_is_refused_and_nothing_is_stored(shapes, main, head):
+    repo, oids = shapes
+    before = objects_of(repo)
+    with pytest.raises(TgitError):
+        merge_commit(repo, oids[main], oids[head])
+    assert objects_of(repo) == before
+
+
+def test_conflicts_are_never_committed(cases):
+    repo, oids = cases
+    n = list(CASES).index("the same line")
+    before = objects_of(repo)
+    with pytest.raises(TgitError):
+        merge_commit(repo, oids[f"m{n}"], oids[f"s{n}"])
+    assert objects_of(repo) == before
+
+
+def test_a_failure_halfway_leaves_no_commit(cases, monkeypatch):
+    """The commit is stored last, so nothing ever names an object that isn't there."""
+    from forge import pulls
+
+    repo, oids = cases
+    stored = []
+    real = pulls.write_object
+
+    def write(repo, kind, data):
+        stored.append(kind)
+        return real(repo, kind, data)
+
+    monkeypatch.setattr(pulls, "write_object", write)
+    monkeypatch.setattr(pulls, "write_tree", lambda *_: stored.append("trees") or 1 / 0)
+    n = list(CASES).index("one file, far apart")
+    with pytest.raises(ZeroDivisionError):
+        merge_commit(repo, oids[f"m{n}"], oids[f"s{n}"])
+    assert stored == ["blob", "trees"]
