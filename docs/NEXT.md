@@ -10,8 +10,8 @@ The contract is `docs/contracts/m6.md`, agreed on 2026-12-25. The work is on the
 
 | Step | What | Checked by |
 |---|---|---|
-| 1 | The merge rules: `blocked` in `protection.py` | every row of section 5, without a database or files |
-| 2 | `compare` in `pulls.py`: clean or conflicts, which files, ahead and behind | real Git |
+| 1 ✅ | The merge rules: `blocked` in `protection.py` | every row of section 5, without a database or files |
+| 2 ✅ | `compare` in `pulls.py`: clean or conflicts, which files, ahead and behind | real Git |
 | 3 | `merge_commit`, and `person` in `tgit/history.py` | `git fsck` |
 | 4 | The five tables and `pulls_db.py` | a real PostgreSQL |
 
@@ -25,7 +25,10 @@ The contract is `docs/contracts/m6.md`, agreed on 2026-12-25. The work is on the
 | 8 | Many people at once | races between merges, pushes, closes and the protection |
 | 9 | Stories A, B and C | `test_story_pulls.py` |
 
+**For member 1 to look at:** `compare` also answers `impossible` when the files that both sides changed have more than 4,000 changed lines together (`MAX_CHANGED`). The contract limits only their size, but a file of 28 kB with many repeated lines kept a merge busy for 39 seconds.
+
 **Watch out**
+- Refusing such a file still takes some seconds, so step 5 should remember the answers of `compare`.
 - `recording` must commit what `settle` repaired **before** the push moves `main`. In one transaction with the log row, a failed commit after a forced push would hide a merge that did happen.
 - Tests that call `storage.push` themselves change with it, because `record` gets the current commit.
 

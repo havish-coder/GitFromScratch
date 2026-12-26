@@ -182,7 +182,7 @@ def last_changes(repo, commit, entries):
     return result
 
 
-def _size(repo, oid):
+def blob_size(repo, oid):
     """The size of blob `oid` as its header says, unpacking only the first bytes."""
     if not re.fullmatch(FULL_HASH, oid):  # checked before a path is built from it
         raise TgitError(f"not a valid object name: {oid}")
@@ -204,7 +204,7 @@ def _size(repo, oid):
 
 def read_file(repo, oid):
     """The size and lines of a blob; no lines if it is too large or binary."""
-    size = _size(repo, oid)
+    size = blob_size(repo, oid)
     if size > MAX_FILE:
         return File(size, None)
     data = read_blob(repo, oid)
@@ -336,7 +336,7 @@ def changes(repo, old, new):
         note, rows = "too large", []
         full = full or len(result) >= MAX_LISTED
         if not full:
-            sizes = [_size(repo, oid) if oid else 0 for oid in pair]
+            sizes = [blob_size(repo, oid) if oid else 0 for oid in pair]
             if max(sizes) <= MAX_FILE:
                 full = size_used + sum(sizes) > MAX_DIFF
                 if not full:
