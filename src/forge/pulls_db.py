@@ -77,16 +77,19 @@ def find_pull(conn, repo_id, number, lock=False):
     return None if row is None else _pull(row)
 
 
-def list_pulls(conn, repo_id, state, before, limit):
+def list_pulls(conn, repo_id, state, before, limit, happened=()):
     """At most `limit` Shorts, newest first: those with this state ("all": any), and with a
-    number below `before` unless it is None."""
+    number below `before` unless it is None. The ids in `happened` count as merged: main has
+    their merge, only the row doesn't say so yet."""
     rows = conn.execute(
-        "SELECT number, title, users.name, source, state, opened"
-        " FROM pulls JOIN users ON users.id = author_id"
-        " WHERE repo_id = %(repo)s AND %(state)s IN (state, 'all')"
+        "SELECT number, title, users.name, source, now.state, opened"
+        " FROM pulls JOIN users ON users.id = author_id, LATERAL (SELECT"
+        "   CASE WHEN pulls.id = ANY(%(happened)s) THEN 'merged' ELSE pulls.state END) now(state)"
+        " WHERE repo_id = %(repo)s AND %(state)s IN (now.state, 'all')"
         "   AND (%(before)s::numeric IS NULL OR number < %(before)s::numeric)"
         " ORDER BY number DESC LIMIT %(limit)s",
-        {"repo": repo_id, "state": state, "before": before, "limit": limit},
+        {"repo": repo_id, "state": state, "before": before, "limit": limit,
+         "happened": list(happened)},
     ).fetchall()
     return [Short(*row) for row in rows]
 

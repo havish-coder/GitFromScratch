@@ -5,7 +5,7 @@ history is stored, because objects are written first and the branch moves last.
 """
 
 import os
-from contextlib import suppress
+from contextlib import ExitStack, contextmanager, suppress
 from pathlib import Path
 
 from tgit import refs, transfer
@@ -62,6 +62,27 @@ class Storage:
                     with suppress(OSError):  # it holds a branch
                         os.rmdir(folder)
 
+    def ids(self):
+        """The ids of all repos on disk."""
+        return [int(path.name) for path in (self.root / "repos").glob("*") if path.name.isdecimal()]
+
+    @contextmanager
+    def hold(self, repo_id, *branches):
+        """Lock the branches in this order; yield {name: (commit or None, move)}.
+
+        Everybody names main first, so no two can each hold what the other waits for.
+        """
+        repo, held = self.folder(repo_id), {}
+        with ExitStack() as locks:
+            for name in branches:
+                try:
+                    held[name] = locks.enter_context(refs.hold_branch(repo, name, wait=WAIT))
+                except Busy:
+                    raise
+                except TgitError as error:  # as in push: another branch took its place
+                    raise Busy(str(error)) from error
+            yield held
+
     def refs(self, repo_id):
         repo = self.folder(repo_id)
         return {"head": refs.read_head(repo)[0], "branches": refs.branches(repo)}
@@ -79,8 +100,8 @@ class Storage:
     def push(self, repo_id, file, branch, old, new, force, record):
         """Move `branch` from `old` to `new` (None: not there), or raise and move nothing.
 
-        record() is entered just before the move and left just after it, so the caller's
-        log row is committed only if the branch moved.
+        record(current) is entered just before the move and left just after it, so the
+        caller's log row is committed only if the branch moved. `current` is where it is.
         """
         repo = self.folder(repo_id)
         _check_name(repo, branch)  # before any object is received
@@ -101,7 +122,7 @@ class Storage:
                 if new is None and refs.read_head(repo)[0] == branch:
                     raise Rejected("current branch")
                 if old != new:
-                    with record():
+                    with record(current):
                         move(new)
         except Busy:
             raise

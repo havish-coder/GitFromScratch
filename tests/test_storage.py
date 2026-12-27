@@ -17,7 +17,7 @@ from test_transfer import ABSENT, MAGIC, blob, files_of, limits_of, rev_list, sn
 from forge import storage
 from forge.storage import Rejected, Storage
 from tgit import objects, refs, transfer
-from tgit.repo import TgitError, init, locked
+from tgit.repo import Busy, TgitError, init, locked
 
 LINE = b'{"the": "JSON line before the stream"}\n'
 EMPTY_STREAM = MAGIC + bytes(24)
@@ -75,7 +75,8 @@ class Record:
         return refs.branches(self.server.dir).get(self.branch)
 
     @contextlib.contextmanager
-    def __call__(self):
+    def __call__(self, current):
+        assert current == self.tip()
         self.entries += 1
         self.seen.append(self.tip())
         if self.fail == "entry":
@@ -611,3 +612,38 @@ def test_a_push_killed_at_any_point_leaves_no_gap(when, filled, tmp_path, git):
         filled.push("main", old, new)
     assert filled.branches()["main"] == new
     check_with_git(git, filled)
+
+
+# --- holding several branches ---------------------------------------------------------
+
+
+def test_hold_locks_every_branch_and_gives_its_commit(filled, monkeypatch):
+    monkeypatch.setattr(storage, "WAIT", 0)
+    with filled.storage.hold(1, "main", "feature", "not-there") as held:
+        assert [held[name][0] for name in ("main", "feature", "not-there")] == [
+            filled.c1, filled.side, None]
+        for name, tip in [("main", filled.c1), ("feature", filled.side), ("not-there", None)]:
+            with pytest.raises(Busy):
+                filled.push(name, tip, filled.c2, force=True)
+        held["main"][1](filled.side)
+    assert filled.branches() == {"main": filled.side, "feature": filled.side}
+    filled.push("feature", filled.side, filled.c2, force=True)  # both locks are free
+
+
+def test_hold_frees_the_first_lock_if_the_second_is_not_to_be_had(filled, monkeypatch):
+    monkeypatch.setattr(storage, "WAIT", 0)
+    with filled.storage.hold(1, "feature"):
+        with pytest.raises(Busy), filled.storage.hold(1, "main", "feature"):
+            pass
+        with filled.storage.hold(1, "main"):
+            pass
+    with pytest.raises(Busy), filled.storage.hold(1, "main", "main/below"):  # no room for it
+        pass
+    with filled.storage.hold(1, "main"):
+        pass
+
+
+def test_ids_are_the_repos_on_disk(filled):
+    filled.storage.create(12)
+    (filled.storage.root / "repos" / "notes").mkdir()
+    assert sorted(filled.storage.ids()) == [1, 12]

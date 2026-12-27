@@ -1,4 +1,5 @@
 """When a pull request may be merged: facts in, words out. No database, no files.
+Only `check_push` at the end asks the database: may main be pushed to directly?
 
 The invariant: a review has an effect only if it is its person's newest, that person may
 write now, and they aren't the author. An approval also has to name the present head, so
@@ -6,6 +7,8 @@ nobody's approval covers commits they haven't seen.
 """
 
 from collections import namedtuple
+
+from forge.storage import Rejected
 
 Protection = namedtuple("Protection", "approvals checks up_to_date")
 Review = namedtuple("Review", "user verdict commit role")  # role: the person's role now, or None
@@ -46,3 +49,11 @@ def blocked(state, comparison, protection, reviews, checks, head, author):
     if any(checks.get(name) != "success" for name in protection.checks):
         words.append("checks")
     return words
+
+
+def check_push(conn, repo_id, branch, main):
+    """Raise unless `branch` may be moved by a push. It counts for everyone, admins too."""
+    from forge import pulls_db  # here, as pulls_db.py imports this module
+
+    if branch == main and pulls_db.find_protection(conn, repo_id):
+        raise Rejected("protected")

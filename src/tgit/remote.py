@@ -237,6 +237,9 @@ def push(repo, words, track, force, delete, say):
         if reason == "current branch":
             say(f" ! [remote rejected] {what} (deletion of the current branch prohibited)")
             hint = ()
+        elif reason == "protected":  # pulling first wouldn't help
+            say(f" ! [remote rejected] {what} (protected branch: open a pull request)")
+            hint = ()
         else:
             say(f" ! {'[rejected]':<{WIDTH}} {what} ({shown(reason)})")
             behind = BEHIND_HERE if read_head(repo)[0] == branch else BEHIND_ELSEWHERE
