@@ -1,0 +1,15 @@
+{# The parts of a diff that the page of a commit and that of a pull request share. #}
+{% macro head(file) %}
+<div class="file-head">
+  <span><strong class="name">{{ file.path }}</strong>{% if file.status %} <span class="muted">({{ file.status }})</span>{% endif %}</span>
+  {% if not file.note %}<span><span class="plus">{{ file.added }} added</span>, <span class="minus">{{ file.removed }} removed</span></span>{% endif %}
+</div>
+{% endmacro %}
+{% macro number(value, href) %}<span class="number">{% if value is not none %}{% if href %}<a href="{{ href }}" aria-label="Comment on line {{ value }}">{{ value }}</a>{% else %}{{ value }}{% endif %}{% endif %}</span>{% endmacro %}
+{% macro line(kind, old, new, text, href=None) %}
+{% if kind == "@" %}
+<div class="hunk">{{ text }}</div>
+{% else %}
+<div class="line{{ ' added' if kind == '+' else ' removed' if kind == '-' else '' }}">{{ number(old, href if kind == "-") }}{{ number(new, href) }}<span class="sign">{{ kind }}</span><span class="code">{{ text }}</span></div>
+{% endif %}
+{% endmacro %}

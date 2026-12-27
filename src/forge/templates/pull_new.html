@@ -1,0 +1,30 @@
+{% extends "repo.html" %}
+{% block title %}New pull request{% endblock %}
+{% block main %}
+<h1>New pull request</h1>
+{% if message %}<p class="alert" role="alert">{{ message }}</p>{% endif %}
+{% if options %}
+<p class="muted">Ask for a branch to be merged into <strong class="name">{{ main }}</strong>.</p>
+<form class="stack" method="post" action="/{{ repo.owner }}/{{ repo.name }}/pulls/new">
+  <div>
+    <label for="source">Branch</label>
+    <select class="field" id="source" name="source">
+      {% for value, text, chosen in options %}<option value="{{ value }}"{% if chosen %} selected{% endif %}>{{ text }}</option>{% endfor %}
+    </select>
+  </div>
+  <div>
+    <label for="title">Title</label>
+    <input class="field" id="title" name="title" value="{{ title }}" maxlength="200" required>
+  </div>
+  <div>
+    <label for="body">What it changes, and why</label>
+    <textarea class="field" id="body" name="body" rows="8">{{ body }}</textarea>
+  </div>
+  <button class="button" type="submit">Open pull request</button>
+</form>
+{% else %}
+<p>There is no other branch yet. Make one on your computer, commit your work, and push it:</p>
+<pre class="command">tgit switch -c my-change
+tgit push -u origin my-change</pre>
+{% endif %}
+{% endblock %}

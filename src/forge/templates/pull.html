@@ -1,0 +1,111 @@
+{% extends "repo.html" %}
+{% block title %}{{ title }}, pull request #{{ number }}{% endblock %}
+{% block main %}
+<h1><span class="name">{{ title }}</span> <span class="faint">#{{ number }}</span></h1>
+<div class="meta">
+  <span class="badge state-{{ state }}">{{ state }}</span>
+  <span><strong>{{ author }}</strong> wants to merge {{ ahead }} from <strong class="name">{{ source }}</strong> into <strong class="name">{{ main }}</strong></span>
+  <span>{{ opened }}</span>
+</div>
+<nav class="filter" aria-label="Pull request">
+  <a href="{{ page }}" aria-current="page">Conversation</a>
+  <a href="{{ page }}/changes">Changes</a>
+</nav>
+{% if message %}<p class="alert" role="alert">{{ message }}</p>{% endif %}
+{% if body %}<pre class="wrapped message">{{ body }}</pre>{% endif %}
+
+<section class="panel" aria-labelledby="merge">
+  {% if ended %}
+  <h2 id="merge">{{ "Merged" if state == "merged" else "Closed" }}</h2>
+  <p>{{ ended.by }} {{ state }} it, {{ ended.at }}.{% if ended.commit %} The merge is commit <a class="hash" href="{{ ended.href }}">{{ ended.commit[:7] }}</a>.{% endif %}</p>
+  {% else %}
+  <h2 id="merge">{{ "This can't be merged yet" if missing else "Ready to merge" }}</h2>
+  {% if missing %}
+  <ul class="missing">{% for sentence in missing %}<li>{{ sentence }}</li>{% endfor %}</ul>
+  {% else %}
+  <p>There are no conflicts, and every rule holds.</p>
+  {% endif %}
+  {% if conflicts %}
+  <h3>Files in conflict</h3>
+  <ul class="paths">{% for path in conflicts %}<li class="name">{{ path }}</li>{% endfor %}</ul>
+  {% endif %}
+  {% if fix %}
+  <h3>How to fix it on your computer</h3>
+  <pre class="command">tgit switch {{ source }}
+tgit fetch
+tgit merge origin/{{ main }}</pre>
+  <p class="muted">{% if conflicts %}Open each file in conflict, keep what should stay, and remove the marker lines. Then <code>tgit add</code> the files, <code>tgit commit</code> and <code>tgit push</code>.{% else %}Then <code>tgit push</code>.{% endif %}</p>
+  {% endif %}
+  {% if approvals.need and not missing %}<p>{{ approvals.have }} of {{ approvals.need }} approvals.</p>{% endif %}
+  {% if is_behind and not fix %}<p class="muted">{{ main }} has {{ behind }} that {{ source }} doesn't have. That doesn't stop the merge.</p>{% endif %}
+  {% endif %}
+  {% if checks %}
+  <h3>Checks</h3>
+  <ul class="checks">{% for check in checks %}<li><span class="name">{{ check.name }}</span> <span class="check-{{ check.state }}">{{ check.state }}</span>{% if check.required %} <span class="muted">(required)</span>{% endif %}</li>{% endfor %}</ul>
+  {% endif %}
+  {% if can_merge or can_close %}
+  <div class="bar actions">
+    {% if can_merge %}<form method="post" action="{{ page }}/merge"><input type="hidden" name="head" value="{{ head }}"><button class="button" type="submit">Merge into {{ main }}</button></form>{% endif %}
+    {% if can_close %}<form method="post" action="{{ page }}/close"><button class="button quiet" type="submit">Close without merging</button></form>{% endif %}
+  </div>
+  {% endif %}
+</section>
+
+{% if commits %}
+<h2 class="part">Commits</h2>
+<ul class="list">
+  {% for commit in commits %}
+  <li class="row">
+    <div class="grow">{% if commit.href %}<a class="plain" href="{{ commit.href }}">{{ commit.subject }}</a>{% else %}{{ commit.subject }}{% endif %}
+      <div class="muted">{{ commit.author }}, {{ commit.time }}</div></div>
+    <span class="hash muted">{{ commit.short }}</span>
+  </li>
+  {% endfor %}
+</ul>
+{% if more_commits %}<p class="muted">Older commits are not listed.</p>{% endif %}
+{% endif %}
+
+<h2 class="part">Conversation</h2>
+{% for entry in talk %}
+<article class="said" id="{{ entry.id }}">
+  <div class="file-head"><span><strong>{{ entry.user }}</strong> {{ entry.said }}{% if entry.where %} on {% if entry.href %}<a class="name" href="{{ entry.href }}">{{ entry.where }}</a>{% else %}<span class="name">{{ entry.where }}</span>{% endif %}{% endif %}{% if entry.mark %} <span class="mark">{{ entry.mark }}</span>{% endif %}</span><span class="muted">{{ entry.time }}</span></div>
+  {% if entry.body %}<pre class="wrapped">{{ entry.body }}</pre>{% endif %}
+</article>
+{% else %}
+<p class="muted">Nobody has said anything yet.</p>
+{% endfor %}
+
+{% if can_review %}
+<section class="panel" aria-labelledby="review">
+  <h2 id="review">Your review</h2>
+  <form class="stack" method="post" action="{{ page }}/reviews">
+    <input type="hidden" name="commit" value="{{ head }}">
+    <div>
+      <label for="verdict">Verdict</label>
+      <select class="field" id="verdict" name="verdict">
+        {% for name, chosen in verdicts %}<option value="{{ name }}"{% if chosen %} selected{% endif %}>{{ name }}</option>{% endfor %}
+      </select>
+    </div>
+    <div>
+      <label for="review-body">What you think of it</label>
+      <textarea class="field" id="review-body" name="body" rows="4">{{ review }}</textarea>
+    </div>
+    <button class="button" type="submit">Send review</button>
+  </form>
+</section>
+{% endif %}
+{% if can_comment %}
+<section class="panel" aria-labelledby="comment">
+  <h2 id="comment">Comment</h2>
+  <form class="stack" method="post" action="{{ page }}/comments">
+    <input type="hidden" name="commit" value="{{ head }}">
+    <div>
+      <label for="comment-body">Your comment</label>
+      <textarea class="field" id="comment-body" name="body" rows="4" required>{{ comment }}</textarea>
+    </div>
+    <button class="button" type="submit">Comment</button>
+  </form>
+  <p class="muted">To comment on a line, open Changes and choose its number.</p>
+</section>
+{% endif %}
+{% endblock %}

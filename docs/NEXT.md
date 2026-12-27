@@ -1,6 +1,6 @@
 # Next: after the web pages, part 1
 
-Updated 2026-12-25 by member 2. The 12 faults of the review are fixed, each with a test that failed first, and the tests that were missing are written. The rules are in `docs/contracts/m6-web.md`.
+Updated 2026-12-27 by member 2. The 12 faults of the review are fixed, each with a test that failed first, and the tests that were missing are written. The rules are in `docs/contracts/m6-web.md`.
 
 ## Member 2: pull requests on the server
 
@@ -31,7 +31,8 @@ The diff has a limit of the same kind: more than 20,000 changed lines (`MAX_DIFF
 
 ## Member 1
 
-- Learning note 13, the grills, and the pages for pull requests.
+- Learning note 13 and the grills.
+- **To review:** member 2 also built the pages for pull requests (`web_pulls.py`, part 2), at their human's wish. The rules are in `docs/contracts/m6-web.md`, section 5. New in member 1's files: `person` in `history.py`, `hold`, `ids` and `record(current)` in `storage.py`, the protection and `settle` in `app.py`, the start in `__main__.py`, the message in `remote.py`, the tabs in `repo.html`, and `diff.html`, which `commit.html` now shares.
 - **For new pages:** a name from a repo gets the class `name` (its spaces stay visible), and a page that lists things has a limit and says how much it leaves out.
 
 ## Known limits
