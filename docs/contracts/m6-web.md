@@ -1,6 +1,6 @@
-# M6 contract: the web pages, part 1
+# M6 contract: the web pages
 
-What the people and agents who build the pages work against. The reasons are in ADR-017. Pull request pages are part 2. The look is the approved cyberpunk design.
+What the people and agents who build the pages work against. The reasons are in ADR-017. Sections 1 to 4 are part 1; section 5 is part 2, the pull request pages. The look is the approved cyberpunk design.
 
 **Invariant:** a page never shows more than the API would tell the same person, and nothing that comes from a repo is ever treated as HTML.
 
@@ -107,3 +107,28 @@ def people_of(conn, repo_id): ...     # [(user, role)] of the collaborators, by 
 - `test_web_account.py`: sign in, sign up, sign out, home, new repo, people, headers, `Origin`, cookie, errors, the switch between `/api` and pages.
 - `test_web_pages.py`: files, one file, history, one commit; every role; hostile names, messages and contents.
 - `forge_fixtures.py` gets the fixture `site`, like `server`, but with `create_site` around the API.
+
+## 5. Part 2: the pull request pages (`src/forge/web_pulls.py`)
+
+The rules of section 2 hold for these too. Every fact and every change goes through the functions of `m6.md` section 8, so a page can't allow what the API refuses.
+
+| Request | Role | Answer |
+|---|---|---|
+| `GET /{owner}/{name}/pulls?state=&before=` | read | the list, 50 at a time; `state` as in the API, else 404 |
+| `GET /{owner}/{name}/pulls/new?source=` | write | the form: branch, title, text |
+| `POST /{owner}/{name}/pulls/new` | write | 303 to the new pull request |
+| `GET /{owner}/{name}/pulls/{number}` | read | state, what is missing, commits, conversation, and the forms this person may use |
+| `GET /{owner}/{name}/pulls/{number}/changes` | read | the diff with its line comments; `path`, `side` and `line` open the form below that line |
+| `POST .../pulls/{number}/comments` | read | fields `commit`, `body`, and for a line `path`, `side`, `line` |
+| `POST .../pulls/{number}/reviews` | write | fields `commit`, `verdict`, `body` |
+| `POST .../pulls/{number}/merge` | write | field `head` |
+| `POST .../pulls/{number}/close` | read | writers, or its author |
+| `GET`, `POST /{owner}/{name}/rules` | admin | the protection of main: `protect`, `approvals`, `checks` (one per line), `up_to_date` |
+
+- **Every form carries the commit that was on the page,** so nobody approves or merges commits they haven't seen. If the branch has moved: 409, the page as it is now, a message, and the text that was typed.
+- A refusal (409, 422) shows the page again with the reason in words. 403, 404, 413 and 503 are the error pages.
+- The merge button is there only while nothing is missing. Otherwise the page says what is, and for conflicts which files and which `tgit` commands help.
+- **Comments on lines work without JavaScript:** each line number is a link to the same page with the form opened below that line. A comment on an older commit is listed in the conversation as `outdated`.
+- Texts from people go through `shown`, line by line, like texts from a repo. An empty comment, or "request changes" without a reason, is 422 here; the API takes them.
+- These forms may be 256 KiB, because a text of 64 KiB grows when a browser encodes it. `\r\n` from a browser is stored as `\n`.
+- Tests: `test_web_pulls.py`.

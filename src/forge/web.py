@@ -18,13 +18,14 @@ from starlette.exceptions import HTTPException
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 from starlette.routing import Route
 
-from forge import auth, db, web_db, web_read, web_repo
+from forge import auth, db, web_db, web_pulls, web_read, web_repo
 from forge.app import FAULTS, RANK, find_access, read_body
 from tgit.repo import TgitError
 
 COOKIE = "tinyforge"
 MONTH = 30 * 24 * 60 * 60  # seconds: as long as auth.log_in lets a token live
 FORM_LIMIT = 64 * 1024
+TEXT_LIMIT = 256 * 1024  # of a form with a text in it: a browser makes 64 KiB of text longer
 ROLES = ("read", "write", "admin")
 PAGE = 50  # commits on one page of the history        (these three are read at call time)
 MAX_ENTRIES = 1000  # entries of a folder on its page
@@ -132,10 +133,10 @@ def check_origin(request):
         raise HTTPException(403, "this form was not sent by a page of this server")
 
 
-async def read_form(request):
+async def read_form(request, limit=None):
     """{field: first value}. A missing field reads as "" with .get(name, "")."""
     buffer = io.BytesIO()
-    await read_body(request, buffer, FORM_LIMIT)
+    await read_body(request, buffer, limit or FORM_LIMIT)
     fields = parse_qs(buffer.getvalue().decode("latin-1"), keep_blank_values=True)
     return {name: values[0] for name, values in fields.items()}
 
@@ -300,6 +301,39 @@ def create_pages(pool, storage):
     def history(folder, base, request):
         return web_repo.history(folder, base, request, PAGE)
 
+    # --- pull requests and rules -------------------------------------------------
+
+    def pull_answer(found, tab, page, *sent):
+        """What web_pulls made: a page, or the address to go to."""
+        repo = found.repo
+        here = web_pulls.Here(
+            (pool, storage, found.user, repo.owner, repo.name), found.user, found.role,
+            storage.folder(repo.id), f"/{repo.owner}/{repo.name}",
+        )
+        made = page(here, *sent)
+        if isinstance(made, str):
+            return redirect(made)
+        template, status, values = made
+        return repo_page(template, found, tab, status, **values)
+
+    def pull_page(needed, page, tab="pulls"):
+        def show(request):
+            found = access(request, require_user(request), needed)
+            return pull_answer(found, tab, page, request)
+
+        return show
+
+    def pull_action(needed, act, tab="pulls"):
+        async def handle(request):
+            def allowed():
+                return access(request, require_user(request), needed)
+
+            found = await run_in_threadpool(allowed)
+            form = await read_form(request, TEXT_LIMIT)
+            return await run_in_threadpool(pull_answer, found, tab, act, request, form)
+
+        return handle
+
     # --- people ------------------------------------------------------------------
 
     def people_page(found, status=200, name="", message=None):
@@ -371,6 +405,22 @@ def create_pages(pool, storage):
             Route("/{owner}/{name}/commits/{hash}", reading("history", web_repo.one_commit)),
             Route("/{owner}/{name}/people", show_people),
             post("/{owner}/{name}/people", set_person),
+            Route("/{owner}/{name}/pulls", pull_page("read", web_pulls.listing)),
+            Route("/{owner}/{name}/pulls/new", pull_page("write", web_pulls.new_form)),
+            post("/{owner}/{name}/pulls/new", pull_action("write", web_pulls.open_new)),
+            Route("/{owner}/{name}/pulls/{number}", pull_page("read", web_pulls.show)),
+            Route("/{owner}/{name}/pulls/{number}/changes", pull_page("read", web_pulls.changes)),
+            *(
+                post(f"/{{owner}}/{{name}}/pulls/{{number}}/{end}", pull_action(needed, act))
+                for end, needed, act in [
+                    ("comments", "read", web_pulls.comment),
+                    ("reviews", "write", web_pulls.review),
+                    ("merge", "write", web_pulls.merge),
+                    ("close", "read", web_pulls.close),
+                ]
+            ),
+            Route("/{owner}/{name}/rules", pull_page("admin", web_pulls.rules, "rules")),
+            post("/{owner}/{name}/rules", pull_action("admin", web_pulls.save_rules, "rules")),
         ],
     )
     pages.router.redirect_slashes = False

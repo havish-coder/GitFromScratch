@@ -55,3 +55,78 @@ CREATE TABLE IF NOT EXISTS pushes (
     pushed  timestamptz NOT NULL DEFAULT now(),
     CHECK (old IS DISTINCT FROM new)
 );
+
+-- Pull requests. The files decide: if a branch and a row disagree about a merge, the
+-- branch is right and the row is corrected. A number is the repo's highest plus one; rows
+-- are never deleted, so none is used twice.
+CREATE TABLE IF NOT EXISTS pulls (
+    id        bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    repo_id   bigint      NOT NULL REFERENCES repos,
+    number    integer     NOT NULL CHECK (number > 0),
+    author_id bigint      NOT NULL REFERENCES users,
+    source    text        NOT NULL,
+    title     text        NOT NULL,
+    body      text        NOT NULL,
+    state     text        NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'merged', 'closed')),
+    opened    timestamptz NOT NULL DEFAULT now(),
+    ended     timestamptz,
+    ended_by  bigint      REFERENCES users,
+    -- The planned merge, saved before main moves; for a merged one, the merge that was made.
+    -- For a closed one, base and head are where the branches were (null: source was gone).
+    base      text        CHECK (base ~ '^[0-9a-f]{40}$'),
+    head      text        CHECK (head ~ '^[0-9a-f]{40}$'),
+    made      text        CHECK (made ~ '^[0-9a-f]{40}$'),
+    UNIQUE (repo_id, number),
+    CHECK ((state = 'open') = (ended IS NULL)),
+    CHECK (made IS NULL OR (base IS NOT NULL AND head IS NOT NULL AND ended_by IS NOT NULL)),
+    CHECK (state <> 'merged' OR made IS NOT NULL),
+    CHECK (state <> 'closed' OR made IS NULL)
+);
+-- One open pull request for each source branch.
+CREATE UNIQUE INDEX IF NOT EXISTS pulls_open ON pulls (repo_id, source) WHERE state = 'open';
+
+CREATE TABLE IF NOT EXISTS reviews (
+    id      bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    pull_id bigint      NOT NULL REFERENCES pulls,
+    user_id bigint      NOT NULL REFERENCES users,
+    commit  text        NOT NULL CHECK (commit ~ '^[0-9a-f]{40}$'),
+    verdict text        NOT NULL CHECK (verdict IN ('approve', 'request changes', 'withdraw')),
+    body    text        NOT NULL,
+    created timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS reviews_pull ON reviews (pull_id);
+
+-- A comment on the whole pull request has no path, side and line; one on a line has all three.
+CREATE TABLE IF NOT EXISTS comments (
+    id      bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    pull_id bigint      NOT NULL REFERENCES pulls,
+    user_id bigint      NOT NULL REFERENCES users,
+    commit  text        NOT NULL CHECK (commit ~ '^[0-9a-f]{40}$'),
+    path    text,
+    side    text        CHECK (side IN ('old', 'new')),
+    line    integer     CHECK (line > 0),
+    body    text        NOT NULL,
+    created timestamptz NOT NULL DEFAULT now(),
+    CHECK (num_nulls(path, side, line) IN (0, 3))
+);
+CREATE INDEX IF NOT EXISTS comments_pull ON comments (pull_id);
+
+-- Results of checks on a commit. The newest row of each name counts.
+CREATE TABLE IF NOT EXISTS checks (
+    id      bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    repo_id bigint      NOT NULL REFERENCES repos,
+    commit  text        NOT NULL CHECK (commit ~ '^[0-9a-f]{40}$'),
+    name    text        NOT NULL,
+    state   text        NOT NULL CHECK (state IN ('pending', 'success', 'failure')),
+    user_id bigint      NOT NULL REFERENCES users,
+    created timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS checks_commit ON checks (repo_id, commit);
+
+-- No row: main isn't protected.
+CREATE TABLE IF NOT EXISTS protections (
+    repo_id    bigint  PRIMARY KEY REFERENCES repos,
+    approvals  integer NOT NULL CHECK (approvals BETWEEN 0 AND 10),
+    checks     text[]  NOT NULL,
+    up_to_date boolean NOT NULL
+);

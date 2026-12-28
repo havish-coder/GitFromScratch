@@ -1,4 +1,5 @@
 {% extends "repo.html" %}
+{% import "diff.html" as diff %}
 {% block title %}{{ commit.subject }}{% endblock %}
 {% block main %}
 <h1>{{ commit.subject }}</h1>
@@ -15,22 +16,13 @@
 <p class="summary">{{ file_count }} {{ "file" if file_count == 1 else "files" }} changed, {{ added }} {{ "line" if added == 1 else "lines" }} added, {{ removed }} removed{% if not_shown %}, not counting {{ not_shown }} {{ "file that is" if not_shown == 1 else "files that are" }} not shown{% endif %}</p>
 {% for file in files %}
 <section class="file-box" aria-label="{{ file.path }}">
-  <div class="file-head">
-    <span><strong class="name">{{ file.path }}</strong>{% if file.status %} <span class="muted">({{ file.status }})</span>{% endif %}</span>
-    {% if not file.note %}<span><span class="plus">{{ file.added }} added</span>, <span class="minus">{{ file.removed }} removed</span></span>{% endif %}
-  </div>
+  {{ diff.head(file) }}
   {% if file.note %}
   <p class="note">{{ file.note }}</p>
   {% elif file.lines %}
   <div class="scroll">
     <div class="lines">
-      {% for kind, old, new, text in file.lines %}
-      {% if kind == "@" %}
-      <div class="hunk">{{ text }}</div>
-      {% else %}
-      <div class="line{{ ' added' if kind == '+' else ' removed' if kind == '-' else '' }}"><span class="number">{{ old if old is not none }}</span><span class="number">{{ new if new is not none }}</span><span class="sign">{{ kind }}</span><span class="code">{{ text }}</span></div>
-      {% endif %}
-      {% endfor %}
+      {% for kind, old, new, text in file.lines %}{{ diff.line(kind, old, new, text) }}{% endfor %}
     </div>
   </div>
   {% endif %}

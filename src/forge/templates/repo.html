@@ -10,7 +10,9 @@
     <nav class="tabs" aria-label="Repository">
       <a href="{{ base }}"{% if tab == "files" %} aria-current="page"{% endif %}>Files</a>
       <a href="{{ base }}/history"{% if tab == "history" %} aria-current="page"{% endif %}>History</a>
-      {% if is_admin %}<a href="{{ base }}/people"{% if tab == "people" %} aria-current="page"{% endif %}>People</a>{% endif %}
+      <a href="{{ base }}/pulls"{% if tab == "pulls" %} aria-current="page"{% endif %}>Pull requests</a>
+      {% if is_admin %}<a href="{{ base }}/people"{% if tab == "people" %} aria-current="page"{% endif %}>People</a>
+      <a href="{{ base }}/rules"{% if tab == "rules" %} aria-current="page"{% endif %}>Rules</a>{% endif %}
     </nav>
   </div>
 </div>

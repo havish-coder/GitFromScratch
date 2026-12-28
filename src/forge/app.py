@@ -21,8 +21,9 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.requests import ClientDisconnect
 
-from forge import auth, db
+from forge import auth, db, protection
 from forge.storage import BadBranch, Rejected
+from tgit import refs
 from tgit.repo import Busy, TgitError
 from tgit.transfer import BadStream, TooLarge
 
@@ -206,6 +207,8 @@ def find_access(pool, owner, name, user, needed):
 
 
 def create_app(pool, storage):
+    from forge import pulls  # here, as pulls.py imports this module
+
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, redirect_slashes=False)
     add_handlers(app)
 
@@ -242,8 +245,11 @@ def create_app(pool, storage):
             yield file
 
     @contextlib.contextmanager
-    def recording(found, sent):
+    def recording(found, sent, current):
         """The log row around a branch move: written before it, committed after it.
+
+        If main is about to move, a merge that was cut off is put right first and saved at
+        once: after a forced push nobody could see any more that it had happened.
 
         The right to push is checked again first, as the body may have taken long.
         If the move fails, the row is undone. If only the commit fails, the branch has
@@ -252,7 +258,13 @@ def create_app(pool, storage):
         moved = False
         try:
             with pool.connection() as conn:  # commits when the block ends
+                repo = storage.folder(found.repo.id)
+                main = refs.read_head(repo)[0]
+                if sent.branch == main:
+                    pulls.settle(conn, repo, found.repo.id, current)
+                    conn.commit()
                 check_role(conn, found.repo, found.user, "write")
+                protection.check_push(conn, found.repo.id, sent.branch, main)
                 db.add_push(
                     conn, found.repo.id, found.user.id, sent.branch, sent.old, sent.new,
                     sent.force,
@@ -340,10 +352,17 @@ def create_app(pool, storage):
         sent = parse(PushLine, line)
         if sent.old is None and sent.new is None:
             raise HTTPException(422, "old, new: they can't both be null")
+        # Asked again just before the move. Here it saves storing objects for nothing; what
+        # doesn't move main has answers of its own.
+        if sent.new not in (None, sent.old):
+            main = refs.read_head(storage.folder(found.repo.id))[0]
+            with pool.connection() as conn:
+                protection.check_push(conn, found.repo.id, sent.branch, main)
         storage.push(
             found.repo.id, file, sent.branch, sent.old, sent.new, sent.force,
             partial(recording, found, sent),
         )
         return {"branch": sent.branch, "old": sent.old, "new": sent.new}
 
+    pulls.add_routes(app, pool, storage, access)
     return app

@@ -231,6 +231,43 @@ pre { margin: 0; padding: 14px 16px; overflow-x: auto; background: var(--panel);
 .branch-mark.tone-2 { background: var(--yellow); color: var(--ground); font-weight: 600; }
 .pager { display: flex; flex-wrap: wrap; gap: 8px 24px; margin-top: 16px; }
 
+/* --- pull requests ----------------------------------------------------------- */
+
+.faint { color: var(--faint); font-weight: 400; }
+h3 { margin: 20px 0 8px; font: 600 16px/1.4 var(--head); }
+.part { margin-top: 32px; }
+.filter { display: flex; flex-wrap: wrap; gap: 4px 24px; margin: 16px 0 20px; border-bottom: 1px solid var(--line); }
+.filter a { padding: 10px 0; color: var(--muted); border-bottom: 3px solid transparent; }
+.filter a[aria-current] { color: var(--text); font-weight: 600; border-bottom-color: var(--cyan); }
+a.button:hover { text-decoration: none; }
+.meta { align-items: center; }
+.badge.state-merged { background: var(--magenta); color: var(--ground); font-weight: 600; }
+.badge.state-closed { background: var(--panel-high); color: var(--muted); }
+.stack { display: flex; flex-direction: column; align-items: flex-start; gap: 18px; max-width: 760px; }
+.stack > div { width: 100%; }
+textarea.field { padding: 12px 14px; line-height: 1.5; resize: vertical; }
+.short { max-width: 120px; }
+.tick { display: flex; align-items: center; gap: 12px; min-height: 44px; margin: 0; cursor: pointer; }
+.tick input { width: 22px; height: 22px; accent-color: var(--yellow); }
+.panel p { margin: 0 0 12px; }
+.missing, .paths, .checks { margin: 0 0 12px; padding-left: 20px; }
+.missing li::marker { color: var(--magenta); }
+.paths { font-family: var(--mono); font-size: 14px; }
+.check-success { color: var(--link); }
+.check-failure { color: var(--removed-text); }
+.check-pending, .check-missing { color: var(--yellow); }
+.actions { margin: 20px 0 0; }
+.actions form { margin: 0; }
+.said { margin-top: 16px; border: 1px solid var(--line); }
+.said pre { font-family: var(--body); font-size: 16px; }
+.mark { padding: 2px 8px; background: var(--panel-high); color: var(--muted); font-size: 14px; }
+.number a { display: block; color: inherit; }
+.number a:hover { background: var(--yellow); color: var(--ground); text-decoration: none; }
+/* stays in view while long lines are scrolled sideways */
+.on-line { position: sticky; left: 0; width: min(760px, 100vw - 50px); margin: 8px 0; font: 16px/1.5 var(--body); }
+form.on-line { padding: 16px; border: 1px solid var(--cyan); background: var(--panel); }
+.on-line .alert, .on-line .bar { margin: 0; }
+
 /* --- narrow screens ---------------------------------------------------------- */
 
 @media (max-width: 560px) {

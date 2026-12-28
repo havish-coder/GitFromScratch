@@ -11,7 +11,7 @@ from pathlib import Path
 
 import uvicorn
 
-from forge import db
+from forge import db, pulls
 from forge.app import create_app
 from forge.storage import Storage
 from forge.web import create_site
@@ -52,6 +52,7 @@ def serve(root, port):
             db.create_schema(pool)
             storage = Storage(root)
             storage.clean_up()
+            pulls.settle_all(pool, storage)
             # Not Windows' default loop (Proactor): there a client that connects and resets
             # makes `accept` fail once (WinError 64), and the server never listens again.
             # The time limit keeps Ctrl-C from waiting for a half-sent body.

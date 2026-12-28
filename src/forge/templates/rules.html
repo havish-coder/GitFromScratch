@@ -1,0 +1,20 @@
+{% extends "repo.html" %}
+{% block title %}Rules of {{ repo.owner }}/{{ repo.name }}{% endblock %}
+{% block main %}
+<h1>Rules for <span class="name">{{ main }}</span></h1>
+<p class="muted">While the protection is on, nobody pushes to {{ main }} directly, not even you. It changes only by merging a pull request that keeps these rules.</p>
+{% if message %}<p class="alert" role="alert">{{ message }}</p>{% endif %}
+<form class="stack" method="post" action="/{{ repo.owner }}/{{ repo.name }}/rules">
+  <label class="tick"><input type="checkbox" name="protect"{% if protect %} checked{% endif %}> Protect {{ main }}</label>
+  <div>
+    <label for="approvals">Approvals needed, 0 to 10</label>
+    <input class="field short" id="approvals" name="approvals" type="number" min="0" max="10" value="{{ approvals }}">
+  </div>
+  <div>
+    <label for="checks">Checks that must pass, one per line</label>
+    <textarea class="field" id="checks" name="checks" rows="4">{{ checks }}</textarea>
+  </div>
+  <label class="tick"><input type="checkbox" name="up_to_date"{% if up_to_date %} checked{% endif %}> The branch must have all commits of {{ main }}</label>
+  <button class="button" type="submit">Save rules</button>
+</form>
+{% endblock %}

@@ -338,11 +338,16 @@ def _now():
     return f"{seconds} {format_offset(minutes)}"
 
 
-def commit_content(repo, tree, parents, message):
-    """Header lines, a blank line, then the message ending in one newline unless empty."""
+def commit_content(repo, tree, parents, message, person=None):
+    """Header lines, a blank line, then the message ending in one newline unless empty.
+
+    `person` is a ready "Name <email> seconds zone" for author and committer. Without it,
+    the settings of whoever runs tgit say who they are; the Forge server must not use its own.
+    """
     lines = [f"tree {tree}"]
     lines += [f"parent {parent}" for parent in parents]
-    lines += [f"author {_person(repo, 'AUTHOR')}", f"committer {_person(repo, 'COMMITTER')}"]
+    author, committer = (person or _person(repo, role) for role in ("AUTHOR", "COMMITTER"))
+    lines += [f"author {author}", f"committer {committer}"]
     if message and not message.endswith("\n"):
         message += "\n"
     return ("\n".join(lines) + "\n\n" + message).encode("utf-8")
