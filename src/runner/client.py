@@ -11,6 +11,8 @@ import urllib.error
 import urllib.request
 
 TIMEOUT = 30  # seconds without a byte from the server
+# No proxy: the address in the settings is where the token goes, and nowhere else.
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 class Stop(Exception):
@@ -31,7 +33,7 @@ class Rejected(Exception):
 
 def _detail(error):
     try:
-        return str(json.loads(error.read())["detail"])
+        return str(json.loads(error.read())["error"])
     except (OSError, http.client.HTTPException, ValueError, TypeError, KeyError):
         return str(error.reason)
 
@@ -50,7 +52,7 @@ class Client:
             headers["Content-Type"] = kind
         request = urllib.request.Request(self.url + path, data=body, headers=headers, method=method)
         try:
-            with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+            with OPENER.open(request, timeout=TIMEOUT) as response:
                 return read(response)
         except urllib.error.HTTPError as error:  # first: it is also an OSError
             with error:

@@ -5,12 +5,13 @@ clock ends it when its time is over, and the caller's thread sends the log and t
 So a slow server never stops a step, and a long step never stops the heartbeats.
 """
 
+import errno
 import tempfile
 import threading
 import time
 from time import monotonic
 
-from runner.box import Refused
+from runner.box import Gone, Refused
 from runner.client import Rejected, Stop, Unreachable
 
 SEND_EVERY = 2  # seconds between pieces of new log
@@ -57,14 +58,14 @@ class Log:
 
 
 class Job:
-    """`ending` is set at most once: why the job has to end before its steps have."""
+    """`ending` is set at most once: why the job has to end without its steps' own result."""
 
     def __init__(self, client, job, open_box):
         self.client, self.job, self.open_box = client, job, open_box
         self.log = Log()
         self.result = None  # (state, reason) as the steps came out
         self.error = None
-        self.ending = None  # "stop", "time", "given up" or "quit"
+        self.ending = None  # "stop", "time", "given up", "quit" or "gone"
         self.ended = threading.Event()
         self.box = None
         self.lock = threading.Lock()  # for `ending` and `box`
@@ -88,6 +89,8 @@ class Job:
                 self.result = self.run_steps(files)
         except Stop:
             self.end("stop")
+        except Gone:
+            self.end("gone")
         except Refused as error:
             self.result = ("failure", str(error))
         except Rejected as error:
@@ -118,7 +121,15 @@ class Job:
             if self.ended.is_set():
                 return None
             self.log.step(command)
-            code = box.run(command, self.log.write)
+            try:
+                code = box.run(command, self.log.write)
+            except OSError as error:  # the system didn't start `docker exec`
+                # Windows says 206, others E2BIG: the command line is too long.
+                if getattr(error, "winerror", None) == 206 or error.errno == errno.E2BIG:
+                    why = "is too long for this computer"
+                else:
+                    why = f"couldn't be started: {type(error).__name__}"
+                return ("failure", f"step {number} {why}")
             if code:
                 return ("failure", f"step {number} {box.why(code) or f'ended with {code}'}")
         return ("success", None)
@@ -150,6 +161,8 @@ class Job:
             done = not steps.is_alive()  # first: the steps thread may set `ending` as it dies
             if QUIT.is_set():
                 self.end("quit")
+            if self.ending == "gone":
+                return "its container was removed: nothing reported, the job will run again"
             if self.ending in ("stop", "quit", "given up"):
                 return self.ending
             if done and self.error and not self.ending:

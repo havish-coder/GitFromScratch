@@ -1,6 +1,7 @@
 """M7 `forge.jobs_db`: the life of a job (contract m7.md, sections 2 and 5)."""
 
 import threading
+import time
 
 import pytest
 
@@ -531,3 +532,92 @@ def test_cancel_against_finish_one_of_them_wins(world):
             assert states == {"a": "cancelled", "b": "cancelled"}
             assert found == {"ci / a": "failure", "ci / b": "failure"}
         assert world.run(run)["ended"] is not None
+
+
+# --- locks ---------------------------------------------------------------------------
+
+
+def blocked(pool, seconds=5):
+    """Wait until some backend of the test database waits for a lock: no guessing by time."""
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if rows(pool, "SELECT 1 FROM pg_stat_activity WHERE datname = current_database()"
+                " AND wait_event_type = 'Lock'"):
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def in_thread(function):
+    """Start it; returns the thread and the list that gets what it returned or raised."""
+    result = []
+
+    def call():
+        try:
+            result.append(function())
+        except BaseException as error:
+            result.append(error)
+
+    thread = threading.Thread(target=call, daemon=True)
+    thread.start()
+    return thread, result
+
+
+def test_forgive_skips_a_locked_job_and_does_not_wait(world):
+    world.add({"a": [], "b": []})
+    held, free = world.take(), world.take()
+    for taken in (held, free):
+        world.silent(taken.id, 3600)
+    with world.pool.connection() as holder:  # a heartbeat that isn't committed yet
+        holder.execute("UPDATE jobs SET log_size = log_size WHERE id = %s", (held.id,))
+        with world.pool.connection() as conn:
+            conn.execute("SET LOCAL lock_timeout = '2s'")
+            world.db.forgive(conn)
+        fresh = "SELECT alive > now() - interval '30 s' AS fresh FROM jobs WHERE id = %s"
+        assert rows(world.pool, fresh, free.id) == [{"fresh": True}]
+        holder.rollback()
+    assert rows(world.pool, fresh, held.id) == [{"fresh": False}]
+
+
+def test_taking_again_starts_used_and_log_size_from_zero(world):
+    world.add()
+    first = world.take()
+    world.silent(first.id, 10)
+    world.beat(first, 0, b"some log")
+    before = world.job(first.id)
+    assert before["used"].total_seconds() >= 10 and before["log_size"] == 8
+    world.silent(first.id, 61)
+    world.dead()
+    again = world.take()
+    job = world.job(again.id)
+    assert (again.id, job["used"].total_seconds(), job["log_size"]) == (first.id, 0, 0)
+
+
+def test_dead_jobs_reads_the_job_again_once_it_has_the_lock(world):
+    """It was silent when found, and finished while we waited for its run."""
+    run = world.add()
+    taken = world.take()
+    world.silent(taken.id, 61)
+    with world.pool.connection() as holder:
+        world.db.finish(holder, taken.id, taken.key, "success")
+        thread, result = in_thread(world.dead)
+        assert blocked(world.pool), "dead_jobs didn't wait for the run's lock"
+    thread.join(15)
+    assert result == [0]
+    assert world.states(run) == {"test": "success"}
+    assert checks(world.pool, COMMIT) == {"ci / test": "success"}
+
+
+def test_cancel_takes_the_runs_lock_before_it_touches_a_job(world):
+    """Else a finish that holds the run could queue the next job beside the cancel."""
+    run = world.add({"a": [], "b": ["a"]})
+    with world.pool.connection() as holder:
+        holder.execute("SELECT 1 FROM runs WHERE id = %s FOR NO KEY UPDATE", (run,))
+        thread, result = in_thread(lambda: world.cancel(run))
+        assert blocked(world.pool), "cancel_run didn't wait"
+        with world.pool.connection() as conn:  # the jobs must still be free
+            conn.execute("SELECT 1 FROM jobs WHERE run_id = %s FOR UPDATE NOWAIT", (run,))
+            conn.rollback()
+    thread.join(15)
+    assert result == [None], result
+    assert world.states(run) == {"a": "cancelled", "b": "cancelled"}

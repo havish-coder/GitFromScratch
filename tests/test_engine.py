@@ -482,3 +482,94 @@ def test_a_merge_is_blocked_while_the_job_is_pending_or_skipped(make_engine, tea
         assert refused(team.merge(head), 409, "checks")
         run_one(team.pool)
         assert team.merge(head).status == 200
+
+
+# --- rules that nothing else would notice ------------------------------------------
+
+
+def test_nobody_is_declared_dead_if_forgiving_after_a_pause_failed(make_engine, shop,
+                                                                   monkeypatch):
+    from forge import jobs_db
+
+    pool = shop.server.pool
+    engine = started(make_engine, shop.server)
+    running_job(shop)
+    silent(pool, 3600)
+    engine.last_round -= timedelta(seconds=31)
+
+    def broken(conn):
+        raise RuntimeError("forgive failed")
+
+    monkeypatch.setattr(jobs_db, "forgive", broken)
+    engine.round()
+    assert state(pool) == "running"
+
+
+@pytest.mark.parametrize("by", ["event", "look"])
+def test_a_closed_pull_request_is_not_open(make_engine, team, by):
+    workflow = flow("pull_request")
+    first = team.branch("story-a", files())
+    team.open()
+    team.ok("bob", "POST", "/pulls/1/close")
+    engine = started(make_engine, team.server)
+    head = team.branch("story-a", files(workflow), first, old=first)
+    if by == "look":
+        change(team.pool, "DELETE FROM events")
+        engine = make_engine(team.server)
+    engine.round()
+    assert [run for run in made(team.pool) if run[1] == head] == []
+    assert events(team.pool) == []
+
+
+def test_a_late_event_of_an_older_commit_of_main_sets_no_schedules(make_engine, shop):
+    from forge import jobs_db
+
+    pool = shop.server.pool
+    engine = started(make_engine, shop.server)
+    old = push(shop, files(flow(crons=["5 * * * *"])))
+    push(shop, files(flow(crons=[NIGHTLY])), old, old=old)
+    change(pool, "DELETE FROM events WHERE commit = %s", old)
+    engine.round()
+    assert [row["cron"] for row in schedules(pool)] == [NIGHTLY]
+    user = rows(pool, "SELECT id FROM users WHERE name = 'ada'")[0]["id"]
+    tx(pool, jobs_db.add_event, shop.id, user, "push", "main", old)
+    engine.round()
+    assert events(pool) == []
+    assert [row["cron"] for row in schedules(pool)] == [NIGHTLY]
+
+
+def test_an_unfinished_manual_run_does_not_hold_back_the_schedule(make_engine, shop):
+    from forge import jobs_db, workflow
+
+    pool = shop.server.pool
+    engine = started(make_engine, shop.server)
+    content = flow("workflow_dispatch", crons=[NIGHTLY])
+    head = push(shop, files(content))
+    engine.round()
+    user = rows(pool, "SELECT id FROM users WHERE name = 'ada'")[0]["id"]
+    tx(pool, jobs_db.add_run, shop.id, "ci.yml", workflow.read(content, "ci.yml"), "manual",
+       "main", head, user)
+    due(pool)
+    engine.round()
+    assert [run["trigger"] for run in runs(pool)] == ["manual", "schedule"]
+
+
+def test_a_branch_whose_look_failed_is_looked_at_again(make_engine, shop, monkeypatch):
+    pool = shop.server.pool
+    head = push(shop, files(BOTH))
+    change(pool, "DELETE FROM events")
+    engine = make_engine(shop.server)
+    real, calls = engine._read, []
+
+    def fails_once(folder, commit):
+        calls.append(commit)
+        if len(calls) == 1:
+            raise OSError("the disk was busy")
+        return real(folder, commit)
+
+    monkeypatch.setattr(engine, "_read", fails_once)
+    engine.round()
+    assert runs(pool) == [] and calls == [head]
+    engine.last_look -= timedelta(seconds=61)
+    engine.round()
+    assert made(pool) == [("main", head, "push")]

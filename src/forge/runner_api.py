@@ -17,15 +17,48 @@ from fastapi.responses import Response, StreamingResponse
 from forge import auth, db, jobs_db
 from forge.app import Body, closing, json_body, read_body
 from forge.web_read import blob_size
+from tgit import worktree
 from tgit.history import read_commit
-from tgit.objects import read_blob
+from tgit.objects import FILE_MODE, FOLDER_MODE, parse_tree, read_blob, read_object
 from tgit.repo import TgitError
-from tgit.worktree import commit_files
 
 MAX_FILES = 512 * 1024 * 1024  # bytes of a job's files, read at call time
 LOG_PIECE = 64 * 1024
 IN_MEMORY = 1024 * 1024  # of a tar, the rest goes to disk
 OWNER = 1000  # the user of the container
+
+
+def walk(folder, tree):
+    """(folders, [(path, blob)]) of `tree` below work/, names as the bytes in the tree. Each
+    folder comes after the one it is in.
+
+    Only a name that could leave work/ is refused: the files go into a Linux container, so
+    what Windows can't hold is fine. The limits are needed because one tree can be in
+    many places: a few small objects could name billions of files.
+    """
+    folders, files = [b"work"], []
+    count = size = 0
+    pending = [(tree, b"work")]
+    while pending:
+        oid, above = pending.pop()
+        kind, data = read_object(folder, oid)
+        if kind != "tree":
+            raise TgitError(f"{oid} is a {kind}, not a tree")
+        for mode, name, child in parse_tree(data):  # which refuses an empty name, and NUL
+            if name in (b".", b"..") or b"/" in name:
+                raise TgitError(f"unsupported tree {oid}: a name that leaves its folder")
+            path = above + b"/" + name
+            count, size = count + 1, size + len(path)
+            if count > worktree.MAX_FILES or size > worktree.MAX_PATHS:  # entries, not bytes
+                raise TgitError(f"tree {tree} is too large")
+            if mode == FOLDER_MODE:
+                folders.append(path)
+                pending.append((child, path))
+            elif mode == FILE_MODE:
+                files.append((path, child))
+            else:
+                raise TgitError(f"unsupported tree {oid}: mode {mode.decode()}")
+    return folders, files
 
 
 def pack(folder, commit):
@@ -36,13 +69,12 @@ def pack(folder, commit):
     """
     file = tempfile.SpooledTemporaryFile(IN_MEMORY)
     try:
-        seconds = read_commit(folder, commit).committer.seconds
-        files = {path.decode("utf-8"): oid for path, oid in commit_files(folder, commit).items()}
-        folders = {"work"}
-        for path in files:
-            parts = path.split("/")[:-1]
-            folders.update("/".join(["work", *parts[:n]]) for n in range(1, len(parts) + 1))
-        with tarfile.open(fileobj=file, mode="w") as tar:
+        found = read_commit(folder, commit)
+        seconds = found.committer.seconds
+        folders, files = walk(folder, found.tree)
+        # GNU format and surrogateescape: a name's bytes arrive as they are, UTF-8 or not.
+        with tarfile.open(fileobj=file, mode="w", format=tarfile.GNU_FORMAT,
+                          encoding="utf-8", errors="surrogateescape") as tar:
 
             def member(name, mode, size=0, kind=tarfile.REGTYPE, data=None):
                 info = tarfile.TarInfo(name)
@@ -50,15 +82,18 @@ def pack(folder, commit):
                 info.uid = info.gid = OWNER
                 tar.addfile(info, data)
 
-            for name in sorted(folders):  # a folder before what is in it
-                member(name, 0o755, kind=tarfile.DIRTYPE)
+            def text(path):
+                return path.decode("utf-8", "surrogateescape")
+
+            for path in folders:  # a folder before what is in it
+                member(text(path), 0o755, kind=tarfile.DIRTYPE)
             total = 0
-            for path, oid in files.items():
+            for path, oid in files:
                 total += blob_size(folder, oid)
                 if total > MAX_FILES:
                     raise HTTPException(422, "the files of this commit are too large")
                 data = read_blob(folder, oid)
-                member(f"work/{path}", 0o644, len(data), data=io.BytesIO(data))
+                member(text(path), 0o644, len(data), data=io.BytesIO(data))
     except (TgitError, OSError, ValueError, OverflowError):
         file.close()
         raise HTTPException(422, "the files of this commit can't be read") from None

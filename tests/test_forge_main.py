@@ -207,3 +207,45 @@ def test_main_refuses_a_data_folder_in_use(other_server, monkeypatch, capsys):
     assert serve(other_server[1]) == 1
     said = "".join(capsys.readouterr())
     assert "server" in said.lower() and "Traceback" not in said and "zqsecret" not in said
+
+
+def test_main_starts_the_engine_and_stops_it_with_the_server(tmp_path, monkeypatch):
+    import threading
+
+    import uvicorn
+
+    import forge.__main__ as program
+    from forge import db, pulls
+    from forge.storage import Storage
+
+    steps, running, engines = [], threading.Event(), []
+
+    class FakeEngine:
+        def __init__(self, pool, storage):
+            pass
+
+        def run(self, stop):
+            engines.append((stop, threading.current_thread()))
+            steps.append("engine")
+            running.set()
+            stop.wait(10)
+
+    def served(*args, **kwargs):
+        running.wait(2)
+        steps.append("serve")
+        assert engines and not engines[0][0].is_set(), "no engine is running beside the server"
+
+    monkeypatch.setenv("FORGE_DB_PASSWORD", "zqsecret")
+    monkeypatch.setattr(db, "open_pool", mock.MagicMock())
+    monkeypatch.setattr(db, "create_schema", mock.Mock())
+    monkeypatch.setattr(Storage, "clean_up", lambda self: None)
+    monkeypatch.setattr(pulls, "settle_all", lambda *args: steps.append("settle"))
+    monkeypatch.setattr(program, "Engine", FakeEngine)
+    monkeypatch.setattr(uvicorn, "run", served)
+
+    assert program.main(["--data", str(tmp_path / "data"), "--port", str(free_port())]) == 0
+    assert steps == ["settle", "engine", "serve"]
+    [(stop, thread)] = engines
+    assert stop.is_set(), "the engine was not told to stop"
+    thread.join(5)
+    assert not thread.is_alive()

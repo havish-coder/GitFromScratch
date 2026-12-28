@@ -14,6 +14,7 @@ import tarfile
 import threading
 import time
 import uuid
+from types import SimpleNamespace
 
 import pytest
 
@@ -234,11 +235,13 @@ def test_close_ends_an_endless_loop_within_seconds(new_box, name):
         if b"started" in seen:
             started.set()
 
+    raised = []
+
     def endless():
         try:
             box.run("echo started\nwhile true; do :; done", write)
-        except Exception:
-            pass  # a closed box may raise
+        except Exception as error:  # a closed box may raise, but not Gone: we closed it
+            raised.append(type(error).__name__)
 
     thread = threading.Thread(target=endless, daemon=True)
     thread.start()
@@ -249,6 +252,7 @@ def test_close_ends_an_endless_loop_within_seconds(new_box, name):
     assert not thread.is_alive()
     assert time.monotonic() - before < 10
     assert ids(name) == []
+    assert "Gone" not in raised
 
 
 def test_an_image_that_is_not_there_is_not_downloaded(new_box, name):
@@ -285,6 +289,59 @@ def test_clean_up_removes_only_its_own_label(box_module, name):
 
 def test_ready_says_docker_is_there(box_module):
     assert box_module.ready()
+
+
+def test_a_container_removed_by_somebody_else_gives_gone(box_module, new_box, name):
+    box = new_box()
+    seen, outcome, started = bytearray(), [], threading.Event()
+
+    def write(data):
+        seen.extend(data)
+        if b"started" in seen:
+            started.set()
+
+    def step():
+        try:
+            outcome.append(box.run("echo started\nsleep 30", write))
+        except Exception as error:
+            outcome.append(error)
+
+    thread = threading.Thread(target=step, daemon=True)
+    thread.start()
+    assert started.wait(20)
+    remove(name)
+    thread.join(20)
+    assert not thread.is_alive() and outcome
+    assert type(outcome[0]).__name__ == "Gone", f"run gave {outcome[0]!r}"
+    assert isinstance(outcome[0], box_module.Gone)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the limit of Windows' command line")
+def test_a_step_of_16_kib_of_quotes_fails_with_its_reason(box_module, name, monkeypatch):
+    work = importlib.import_module("runner.work")
+    client = importlib.import_module("runner.client")
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
+    monkeypatch.setattr(work, "SEND_EVERY", 0.05)
+    server = Pretend()
+    server.tar = make_tar(FILES)
+    result = []
+    job = a_job('"' * (16 * 1024), image=IMAGE)
+
+    def one():
+        try:
+            result.append(work.do(client.Client(server.url, TOKEN), job,
+                                  lambda job, files: box_module.Box(name, job, files)))
+        except Exception as error:  # shown by the assertion below
+            result.append(error)
+
+    try:
+        thread = threading.Thread(target=one, daemon=True)
+        thread.start()
+        thread.join(60)
+    finally:
+        server.close()
+    assert server.results == [("failure", "step 1 is too long for this computer")], result
+    assert ids(name) == []
 
 
 # --- the whole program -----------------------------------------------------------------------
@@ -334,11 +391,19 @@ def wait_until(condition, seconds=30):
     return condition()
 
 
-def test_two_runners_with_one_name_cannot_run_at_once(tmp_path, name):
+@pytest.mark.parametrize("homes", ["one home", "two homes"])
+def test_two_runners_with_one_name_cannot_run_at_once(tmp_path, name, monkeypatch, homes):
     server = Pretend()
     settings = {"url": server.url, "name": name, "token": TOKEN}
-    (tmp_path / "tinyforge-runner.json").write_bytes(json.dumps(settings).encode())
-    first, second = start_runner(tmp_path), None
+    temp = tmp_path / "temp"  # the computer's temp folder of both, so nothing is left behind
+    temp.mkdir()
+    for variable in ("TMPDIR", "TEMP", "TMP"):
+        monkeypatch.setenv(variable, str(temp))
+    folders = [tmp_path / "a", tmp_path / ("a" if homes == "one home" else "b")]
+    for folder in folders:
+        folder.mkdir(exist_ok=True)
+        (folder / "tinyforge-runner.json").write_bytes(json.dumps(settings).encode())
+    first, second = start_runner(folders[0]), None
     try:
         assert wait_until(lambda: server.count("take") or first.poll() is not None)
         assert first.poll() is None, first.printed()
@@ -346,8 +411,10 @@ def test_two_runners_with_one_name_cannot_run_at_once(tmp_path, name):
         made = docker("create", "--pull", "never", "--label", f"tinyforge.runner={name}",
                       "--network", "none", IMAGE, "true")
         assert made.returncode == 0, made.stderr
-        second = start_runner(tmp_path)
-        assert second.wait(30) != 0
+        second = start_runner(folders[1])
+        assert wait_until(lambda: second.poll() is not None, 15), (
+            "the second runner started:\n" + second.printed())
+        assert second.poll() != 0
         assert first.poll() is None, "the first one must go on"
         assert len(ids(name)) == 1
         text = second.printed()
@@ -391,3 +458,49 @@ def test_an_allowed_image_that_is_missing_gives_the_reason(tmp_path, name):
     )]
     assert docker("image", "inspect", missing).returncode != 0
     assert ids(name) == []
+
+
+def test_the_runner_removes_its_old_container_at_the_start(tmp_path, name):
+    made = docker("create", "--pull", "never", "--label", f"tinyforge.runner={name}",
+                  "--network", "none", IMAGE, "true")
+    assert made.returncode == 0, made.stderr
+    server = Pretend()
+    settings = {"url": server.url, "name": name, "token": TOKEN}
+    (tmp_path / "tinyforge-runner.json").write_bytes(json.dumps(settings).encode())
+    process = start_runner(tmp_path)
+    try:
+        assert wait_until(lambda: server.count("take") or process.poll() is not None)
+        assert server.count("take"), process.printed()
+        assert ids(name) == []  # before the first job is asked for
+    finally:
+        stop_runner(process)
+        server.close()
+
+
+def test_ctrl_c_sends_no_result_and_removes_the_container(box_module, name, monkeypatch):
+    """`serve` in this process: the sleep of its loop raises what Ctrl-C would."""
+    work = importlib.import_module("runner.work")
+    program = importlib.import_module("runner.__main__")
+    client = importlib.import_module("runner.client")
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
+    monkeypatch.setattr(work, "SEND_EVERY", 0.05)
+    monkeypatch.setattr(work, "QUIT", threading.Event())  # it is set only once in a process
+    server = Pretend()
+    server.tar = make_tar(FILES)
+    server.jobs.append(a_job("echo started\nsleep 5", image=IMAGE))
+    end = time.monotonic() + 40
+
+    def sleep(seconds):
+        time.sleep(0.05)
+        if b"\nstarted\n" in server.log:  # printed by the step, not the line "$ echo"
+            raise KeyboardInterrupt
+        assert time.monotonic() < end, "the step never started"
+
+    monkeypatch.setattr(program, "time", SimpleNamespace(sleep=sleep))
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            program.serve(client.Client(server.url, TOKEN), name, [IMAGE], 1)
+        assert server.results == []
+        assert ids(name) == []
+    finally:
+        server.close()
