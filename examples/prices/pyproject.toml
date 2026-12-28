@@ -1,0 +1,13 @@
+# Settings only: nothing is installed, because a job has no network.
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W", "B"]
+
+[tool.ruff.format]
+line-ending = "lf"
