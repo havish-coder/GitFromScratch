@@ -1,0 +1,46 @@
+{% extends "repo.html" %}
+{% block title %}Actions of {{ repo.owner }}/{{ repo.name }}{% endblock %}
+{% block main %}
+<h1>Actions</h1>
+{% if message %}<p class="alert" role="alert">{{ message }}</p>{% endif %}
+{% if nobody %}{% include "no_runner.html" %}{% endif %}
+{% if form %}
+<section class="panel run-form" aria-labelledby="start">
+  <h2 id="start">Run a workflow</h2>
+  <form class="line-form" method="post" action="{{ page }}">
+    <div class="grow">
+      <label for="workflow">Workflow</label>
+      <select class="field" id="workflow" name="workflow">
+        {% for value, text, chosen in form.workflows %}<option value="{{ value }}"{% if chosen %} selected{% endif %}>{{ text }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="grow">
+      <label for="branch">Branch</label>
+      <select class="field" id="branch" name="branch">
+        {% for value, text, chosen in form.branches %}<option value="{{ value }}"{% if chosen %} selected{% endif %}>{{ text }}</option>{% endfor %}
+      </select>
+    </div>
+    <button class="button" type="submit">Run</button>
+  </form>
+</section>
+{% endif %}
+{% if rows %}
+<ul class="list">
+  {% for row in rows %}
+  <li class="row">
+    <div class="grow">
+      <a class="row-title name" href="{{ row.href }}">{{ row.title }}</a>
+      <div class="muted">#{{ row.number }} &middot; {{ row.trigger }} on <span class="name">{{ row.branch }}</span> at <span class="hash">{{ row.short }}</span> &middot; by {{ row.by }}, {{ row.created }}{% if row.took %} &middot; took {{ row.took }}{% endif %}</div>
+    </div>
+    <span class="badge run-{{ row.state }}">{{ row.state }}</span>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="muted">There are no runs here.</p>
+{% endif %}
+<p class="pager muted">
+  {% if newest %}<a href="{{ newest }}">Newest</a>{% endif %}
+  {% if older %}<a href="{{ older }}">Older runs</a>{% endif %}
+</p>
+{% endblock %}

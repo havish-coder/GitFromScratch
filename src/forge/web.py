@@ -18,7 +18,7 @@ from starlette.exceptions import HTTPException
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 from starlette.routing import Route
 
-from forge import auth, db, web_db, web_pulls, web_read, web_repo
+from forge import auth, db, web_db, web_pulls, web_read, web_repo, web_runs
 from forge.app import FAULTS, RANK, find_access, read_body
 from tgit.repo import TgitError
 
@@ -301,10 +301,10 @@ def create_pages(pool, storage):
     def history(folder, base, request):
         return web_repo.history(folder, base, request, PAGE)
 
-    # --- pull requests and rules -------------------------------------------------
+    # --- pull requests, rules and runs -------------------------------------------
 
     def pull_answer(found, tab, page, *sent):
-        """What web_pulls made: a page, or the address to go to."""
+        """What web_pulls or web_runs made: a page, or the address to go to."""
         repo = found.repo
         here = web_pulls.Here(
             (pool, storage, found.user, repo.owner, repo.name), found.user, found.role,
@@ -421,6 +421,17 @@ def create_pages(pool, storage):
             ),
             Route("/{owner}/{name}/rules", pull_page("admin", web_pulls.rules, "rules")),
             post("/{owner}/{name}/rules", pull_action("admin", web_pulls.save_rules, "rules")),
+            Route("/{owner}/{name}/runs", pull_page("read", web_runs.listing, "actions")),
+            post("/{owner}/{name}/runs", pull_action("write", web_runs.start, "actions")),
+            Route("/{owner}/{name}/runs/{number}",
+                  pull_page("read", web_runs.show, "actions")),
+            # A job may be called "again" or "cancel": GET shows it, POST is the button.
+            Route("/{owner}/{name}/runs/{number}/{job}",
+                  pull_page("read", web_runs.show_job, "actions")),
+            post("/{owner}/{name}/runs/{number}/again",
+                 pull_action("write", web_runs.run_again, "actions")),
+            post("/{owner}/{name}/runs/{number}/cancel",
+                 pull_action("write", web_runs.cancel, "actions")),
         ],
     )
     pages.router.redirect_slashes = False
