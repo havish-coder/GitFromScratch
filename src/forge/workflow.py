@@ -51,7 +51,10 @@ class _Strict(yaml.BaseLoader):
     def compose_node(self, parent, index):
         event = self.peek_event()
         line = event.start_mark.line + 1
-        if (isinstance(event, yaml.AliasEvent) or event.anchor is not None
+        if isinstance(event, yaml.AliasEvent):  # most likely a pattern such as *-fix
+            raise BadWorkflow(f"line {line}: anchors, aliases and tags are not allowed; "
+                              + _quote_hint("*" + event.anchor))
+        if (event.anchor is not None
                 or getattr(event, "tag", None) is not None):
             raise BadWorkflow(f"line {line}: anchors, aliases and tags are not allowed")
         if self.depth >= MAX_DEPTH:
@@ -76,6 +79,10 @@ class _Strict(yaml.BaseLoader):
         return super().construct_mapping(node, deep)
 
 
+def _quote_hint(value):
+    return f"a * at the start needs quotes: put {_quote(value)} in quotes"
+
+
 def _parse(data):
     if len(data) > MAX_BYTES:
         raise BadWorkflow("the file is larger than 64 KiB")
@@ -89,6 +96,10 @@ def _parse(data):
         mark = getattr(e, "problem_mark", None)
         where = f"line {mark.line + 1}: " if mark else ""
         problem = getattr(e, "problem", None) or " ".join(str(e).split())
+        if getattr(e, "context", None) == "while scanning an alias":
+            # The value as written: up to the end of the line, a bracket or a comment.
+            rest = text[e.context_mark.index:].split("\n")[0]
+            problem = _quote_hint(re.split(r"[\]}#]|,\s", rest)[0].strip())
         raise BadWorkflow(f"{where}not valid YAML: {problem}") from None
     except (ValueError, OverflowError):  # PyYAML lets these out, for an escape past Unicode
         raise BadWorkflow("not valid YAML: a number or escape is out of range") from None
@@ -146,6 +157,11 @@ def _title(value):
 
 def _triggers(value):
     """(push, pull_request, crons, manual) of the key `on`."""
+    if isinstance(value, (str, list)):  # `on: push` and `on: [push]`
+        first = value if isinstance(value, str) else (value or [""])[0]
+        if first not in ("pull_request", "schedule", "workflow_dispatch"):
+            first = "push"
+        raise BadWorkflow(f'on: must be a mapping: write "on:" with "{first}:" below it')
     on = _mapping(value, "on", ("push", "pull_request", "schedule", "workflow_dispatch"))
     if not on:
         raise BadWorkflow("on: needs at least one trigger")
@@ -232,30 +248,29 @@ def read(data, file):
 # --- which runs ------------------------------------------------------------------
 
 
-def _fits_part(pattern, part):
-    """One part of a branch name, between slashes. The first and last piece must be its two
-    ends; each piece between two `*` is taken where it first appears, which leaves the most
-    room for the rest, so nothing is ever tried again."""
-    first, *rest = pattern.split("*")
-    if not rest:
-        return part == first
-    *middle, last = rest
-    at, end = len(first), len(part) - len(last)
-    if at > end or not part.startswith(first) or not part.endswith(last):
-        return False
-    for piece in middle:
-        found = part.find(piece, at, end)
-        if found < 0:
-            return False
-        at = found + len(piece)
-    return True
-
-
 def _fits(pattern, branch):
-    """`*` stands for any characters but "/"; every other character only for itself.
-    No regex: the pattern is anyone's, and many `*` could make one backtrack for ages."""
-    wanted, parts = pattern.split("/"), branch.split("/")
-    return len(wanted) == len(parts) and all(map(_fits_part, wanted, parts))
+    """`**` stands for any characters, `*` for any but "/"; every other one only for itself.
+
+    No regex: the pattern is anyone's, and many stars could make one backtrack for ages.
+    `reached` holds each length of the beginning of `branch` that the pattern read so far
+    can cover, so each part of the pattern is one pass and nothing is tried twice.
+    """
+    parts = re.findall(r"\*+|[^*]", pattern)  # a run of two or more stars is one `**`
+    if sum(part[0] != "*" for part in parts) > len(branch):
+        return False  # so at most about 2 * len(branch) passes follow
+    reached = {0}
+    for part in parts:
+        if part[0] != "*":
+            reached = {n + 1 for n in reached if branch[n:n + 1] == part}
+        else:
+            grown = set()
+            for n in range(len(branch) + 1):
+                if n in reached or (n - 1 in grown and (len(part) > 1 or branch[n - 1] != "/")):
+                    grown.add(n)
+            reached = grown
+        if not reached:
+            return False
+    return len(branch) in reached
 
 
 def matches(workflow, trigger, branch):

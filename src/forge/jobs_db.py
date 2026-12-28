@@ -202,8 +202,14 @@ def dead_jobs(conn):
 
 
 def forgive(conn):
-    """Every running job counts as heard just now: our silence was not the runner's."""
-    conn.execute("UPDATE jobs SET alive = now() WHERE state = 'running'")
+    """Every running job counts as heard just now: our silence was not the runner's.
+
+    A locked job is skipped, not waited for: who holds it is alive or is ending the job.
+    """
+    conn.execute(
+        "UPDATE jobs SET alive = now() WHERE id IN"
+        " (SELECT id FROM jobs WHERE state = 'running' FOR UPDATE SKIP LOCKED)"
+    )
 
 
 def _lock_run_of(conn, job_id):

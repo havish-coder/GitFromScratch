@@ -266,6 +266,21 @@ def test_a_bad_file_says_where(data, piece):
         assert re.search(word, message.lower()), message
 
 
+@pytest.mark.parametrize("on, hint", [
+    ("on: push", "push:"),
+    ("on: [push]", "push:"),
+    ("on: {schedule: [{cron: */5 * * * *}]}", "quot"),
+    ("on:\n  schedule:\n    - cron: */5 * * * *", "quot"),
+    ("on:\n  push:\n    branches: [*]", "quot"),
+    ("on:\n  push:\n    branches:\n      - */x", "quot"),
+], ids=["on-text", "on-list", "cron-flow", "cron-block", "branches-list", "branch-item"])
+def test_a_common_slip_gets_a_hint(on, hint):
+    with pytest.raises(wf().BadWorkflow) as caught:
+        read(doc(on=on))
+    message = str(caught.value)
+    assert hint in message.lower(), message
+
+
 # --- matches ---------------------------------------------------------------------
 
 
@@ -287,6 +302,14 @@ def push_workflow(*patterns):
     ("feature/*", "feature/x", True),
     ("feature/*", "feature/x/y", False),
     ("*/*", "a/b", True),
+    ("**", "a/b/c", True),
+    ("**", "main", True),
+    ("feature/**", "feature/x/y", True),
+    ("feature/**", "feature/x", True),
+    ("feature/**", "feature", False),
+    ("feature/**", "other/x", False),
+    ("**-fix", "a/b-fix", True),
+    ("**-fix", "a/b-fix/c", False),
     ("v1.0", "v1x0", False),
     ("fix?", "fix1", False),
     ("fix?", "fix?", True),

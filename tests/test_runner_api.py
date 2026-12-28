@@ -387,3 +387,61 @@ def test_add_runner_does_not_overwrite_another_file(api, home, name, url):
     before = path.read_bytes()
     add_runner(name, url)  # the contract names no exit code
     assert path.read_bytes() == before
+
+
+# --- the runner's Client against the real server ------------------------------------
+
+
+def test_the_client_gets_the_reason_of_a_422(stage, tmp_path, monkeypatch):
+    from runner import client
+    from tgit.objects import hash_object
+
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
+    job = stage.take()
+    oid = hash_object("blob", FILES["README"])
+    path = stage.shop.folder / "objects" / oid[:2] / oid[2:]
+    path.chmod(0o666)
+    path.write_bytes(b"junk")
+    reply = stage.files(job)
+    assert reply.status == 422, (reply.status, reply.body)
+    said = reply.json["error"]
+    real = client.Client(f"http://127.0.0.1:{stage.server.port}", stage.token)
+    with open(tmp_path / "files.tar", "w+b") as to, pytest.raises(client.Rejected) as caught:
+        real.files(job, to)
+    assert (caught.value.status, caught.value.reason) == (422, said)
+
+
+def test_names_that_windows_cannot_hold_arrive_in_the_tar(stage, git, scratch):
+    from forge import db, jobs_db, workflow
+    from tgit import objects
+
+    names = [b"aux.py", b"a:b", b"x.", b"what?.txt", b"caf\xff.txt", b"dir./con"]
+    local = stage.shop.local
+    stored = {name: objects.write_object(local, "blob", b"of " + name) for name in names}
+    stored[CI.encode()] = objects.write_object(local, "blob", FILES[CI])
+    who = "Ada <ada@example.com> 1700000000 +0000"
+    text = (f"tree {objects.write_tree(local, stored)}\nauthor {who}\ncommitter {who}\n\nm\n")
+    commit = objects.write_object(local, "commit", text.encode())
+    listed = git(f"--git-dir={local}", "ls-tree", "-r", "-z", "--name-only", commit, cwd=scratch)
+    listed = {path for path in listed.split(b"\0") if path}
+    assert set(names) <= listed
+    reply = stage.shop.push(commit, None, "odd")
+    assert reply.status == 200, reply.body
+    with stage.pool.connection() as conn:
+        user = db.find_user(conn, "ada")[0].id
+    tx(stage.pool, jobs_db.cancel_run, stage.run)  # so the next job is of this commit
+    tx(stage.pool, jobs_db.add_run, stage.shop.id, "ci.yml",
+       workflow.read(FILES[CI], "ci.yml"), "push", "odd", commit, user)
+    job = stage.take()
+    reply = stage.files(job)
+    assert reply.status == 200, reply.body
+    found = {}
+    with tarfile.open(fileobj=io.BytesIO(reply.body), encoding="utf-8",
+                      errors="surrogateescape") as tar:
+        for member in tar.getmembers():
+            if member.isfile():
+                name = member.name.encode("utf-8", "surrogateescape")
+                found[name] = tar.extractfile(member).read()
+    assert set(found) == {b"work/" + path for path in listed}
+    for name in names:
+        assert found[b"work/" + name] == b"of " + name, name

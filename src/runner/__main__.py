@@ -6,10 +6,12 @@ its label is a leftover and may be removed.
 
 import argparse
 import contextlib
+import hashlib
 import json
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -40,6 +42,13 @@ def read_settings(path):
     if not url.startswith(("http://", "https://")):
         raise NotReady(f'{path} can\'t be used: "url" must begin with http:// or https://')
     return url, name, token
+
+
+def lock_path(name):
+    """One file for each name on this computer, wherever the settings lie. A name may hold
+    what a file name can't, so it is hashed."""
+    digest = hashlib.sha256(name.encode("utf-8", "surrogatepass")).hexdigest()[:16]
+    return Path(tempfile.gettempdir()) / f"tinyforge-runner-{digest}.lock"
 
 
 @contextlib.contextmanager
@@ -125,7 +134,7 @@ def main(argv=None):
     path = Path.home() / SETTINGS
     try:
         url, name, token = read_settings(path)
-        with only_runner(path.with_suffix(".lock")):
+        with only_runner(lock_path(name)):
             say(f"runner {name}: asking {url} for jobs, Ctrl-C ends it")
             serve(Client(url, token), name, args.image or IMAGES, args.jobs)
     except NotReady as error:

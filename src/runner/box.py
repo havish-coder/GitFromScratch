@@ -6,6 +6,7 @@ name of its own, so one can be removed even when `create` timed out before sayin
 """
 
 import subprocess
+import time
 import uuid
 
 MEMORY = "1g"
@@ -13,6 +14,7 @@ PIDS = 256
 LABEL = "tinyforge.runner"
 TIMEOUT = 60  # seconds for one docker command; a step has no limit here
 COPY_TIMEOUT = 600  # up to 512 MiB of files
+REMOVAL = 2  # seconds a removed container may still be listed after its step has ended
 
 # Ctrl-C in the terminal must reach only the runner: a step that died of it would be reported
 # as failed, though the job should just go back in the queue.
@@ -24,6 +26,10 @@ else:
 
 class Refused(Exception):
     """There is no container, and this says why."""
+
+
+class Gone(Exception):
+    """Somebody else removed the container, so the step's exit code says nothing."""
 
 
 def _docker(*args, stdin=subprocess.DEVNULL, timeout=None):
@@ -54,6 +60,8 @@ def clean_up(runner):
 
 
 class Box:
+    _closed = False  # set by close(): then a missing container is our own doing
+
     def __init__(self, runner, job, files):
         """`files` is an open binary file with the tar. Nothing half-made stays."""
         # A name of our own: if `create` times out, we can still remove what it made.
@@ -91,7 +99,10 @@ class Box:
                           "its owner has to pull or build it") from None
 
     def run(self, command, write):
-        """Run one step, giving its output to `write` as it comes. The exit code."""
+        """Run one step, giving its output to `write` as it comes. The exit code.
+
+        Gone if it isn't 0 and the container was removed, though not by close().
+        """
         # One argument that begins with "exec", so the step's text is never read as an option.
         self._exec = subprocess.Popen(
             ["docker", "exec", self.name, "sh", "-ec", "exec 2>&1\n" + command],
@@ -101,9 +112,34 @@ class Box:
             try:
                 while data := process.stdout.read1(65536):
                     write(data)
-                return process.wait()
+                code = process.wait()
             finally:
                 process.kill()  # does nothing once it has ended
+        if code and not self._closed and self._gone(code):
+            raise Gone
+        return code
+
+    def _gone(self, code):
+        """Whether Docker says there is no such container. No answer is not a yes.
+
+        A step can end before its removal does: after a kill (137), or if the container
+        isn't running, look again for a moment.
+        """
+        end = time.monotonic() + REMOVAL
+        while True:
+            try:
+                found = _docker("ps", "-a", "--filter", f"name={self.name}",
+                                "--format", "{{.State}}")
+            except (OSError, subprocess.TimeoutExpired):
+                return False
+            if found.returncode:
+                return False
+            state = found.stdout.strip()
+            if not state:
+                return True
+            if (state == b"running" and code != 137) or time.monotonic() > end:
+                return False
+            time.sleep(0.1)
 
     def why(self, code):
         """The reason for an exit code that only the container knows, else None."""
@@ -117,6 +153,7 @@ class Box:
 
     def close(self):
         """Delete the container, which ends a running step. Safe to call twice; never raises."""
+        self._closed = True
         try:
             _docker("rm", "-f", self.name)
         except (OSError, subprocess.TimeoutExpired):

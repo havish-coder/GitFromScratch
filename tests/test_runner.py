@@ -3,6 +3,7 @@
 No database and no Docker. `runner` is imported inside the tests, so each fails on its own.
 """
 
+import errno
 import importlib
 import json
 import os
@@ -10,8 +11,10 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import ModuleType
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -33,7 +36,8 @@ def a_job(*steps, image="python:3.13-slim", number=7):
 # --- the pretend server ----------------------------------------------------------------------
 
 class Pretend:
-    """Section 6 in memory. `fault(kind, nth)` may answer "stop", "drop", "lose" or "late".
+    """Section 6 in memory. `fault(kind, nth)` may answer "stop", "drop", "lose", "late" or
+    ("reject", reason): a 422.
 
     drop: nothing is stored and no reply. lose: stored, and no reply. late: no reply in time.
     """
@@ -91,7 +95,10 @@ class Pretend:
             h.close_connection = True
             return
         if fault == "stop":
-            return self.reply(h, 409, b'{"detail":"stop"}')
+            return self.reply(h, 409, b'{"error":"stop"}', "application/json")
+        if isinstance(fault, tuple):
+            answer = json.dumps({"error": fault[1]}).encode()
+            return self.reply(h, 422, answer, "application/json")
         if h.headers.get("Authorization") != f"Bearer {TOKEN}":
             self.broken.append(f"{kind}: wrong token")
             return self.reply(h, 401)
@@ -566,3 +573,66 @@ def test_missing_or_broken_settings_give_a_clear_sentence(tmp_path, case):
     assert "Traceback" not in text, text
     assert "tinyforge-runner.json" in text
     assert TOKEN not in text
+
+
+# --- what the server says reaches the job ----------------------------------------------------
+
+def test_the_reason_of_a_422_on_the_files_is_the_reason_of_the_job(work, server):
+    said = "the files of this commit can't be read"
+    server.fault = lambda kind, nth: ("reject", said) if kind == "files" else None
+    box = PretendBox({"first": 0})
+    do(work, server, box)
+    assert server.results == [("failure", said)]
+    assert box.ran == []
+
+
+# --- a container that is gone, and a step that can't be started ------------------------------
+
+def test_a_container_that_is_gone_reports_nothing(work, server):
+    def removed(write, box):
+        write(b"working\n")
+        raise mod("box").Gone()
+
+    box = PretendBox({"go": removed, "next": 0})
+    do(work, server, box)
+    assert server.count("finish") == 0
+    assert box.ran == ["go"]
+    assert box.closed.is_set()
+
+
+def test_a_step_too_long_for_the_command_line_says_so(work, server, monkeypatch):
+    """The real Box.run, with a `docker exec` that the system refuses to start."""
+    module = mod("box")
+    real_popen = subprocess.Popen
+
+    def popen(command, **kwargs):
+        if len(command[-1]) > 1000:
+            if os.name == "nt":  # what CreateProcess says: WinError 206
+                raise OSError(0, "The filename or extension is too long", None, 206)
+            raise OSError(errno.E2BIG, "Argument list too long")
+        return real_popen([sys.executable, "-c", "pass"], **kwargs)
+
+    fake = ModuleType("subprocess")  # all of the real one, only Popen swapped
+    fake.__dict__.update(vars(subprocess))
+    fake.Popen = popen
+    monkeypatch.setattr(module, "subprocess", fake)
+    monkeypatch.setattr(module, "_docker", lambda *args, **kwargs: None)  # close()
+    box = module.Box.__new__(module.Box)
+    box.name, box._exec = "tinyforge-pretend", None
+    pretend = PretendBox()
+    pretend.open = lambda *args: box
+    do(work, server, pretend, job=a_job("true", '"' * (16 * 1024)))
+    assert server.results == [("failure", "step 2 is too long for this computer")]
+
+
+# --- no proxy --------------------------------------------------------------------------------
+
+def test_the_client_uses_no_proxy(server, monkeypatch):
+    for name in ("NO_PROXY", "no_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    for name in ("HTTP_PROXY", "http_proxy"):
+        monkeypatch.setenv(name, "http://127.0.0.1:9")  # nothing listens there
+    # urlopen builds its opener once and keeps it: an earlier test must not decide this one.
+    monkeypatch.setattr(urllib.request, "_opener", None)
+    server.jobs.append(a_job("true"))
+    assert mod("client").Client(server.url, TOKEN).take() == a_job("true")
