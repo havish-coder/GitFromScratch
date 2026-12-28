@@ -28,10 +28,11 @@ A from-scratch learning clone of Git + GitHub + Actions + CD. The full brief, wo
 **Standard flow per mechanism:** researcher → (user predicts and observes) → explainer (guidance brief) → tester (red) → coder (green) → verifier (PASS) → code-manager (notes) → explainer explains to the user → orchestrator grills.
 The orchestrator passes the explainer's brief to the tester and the coder, and gives the explainer the pending grill questions so it doesn't reveal the answers.
 Only one writer per set of files at a time. The orchestrator owns the plan, the integration and the final report.
+Finding and reading files goes to Haiku agents (`search`, `grep`, `docs`); the main session only orchestrates.
 
 ## Current milestone
 
-**M6: web pages (member 1) and pull requests (member 2).** Our part 1 is sign in, files, history and commits: contract `docs/contracts/m6-web.md`, ADR-017. The pull request contract is `docs/contracts/m6.md`, once merged. The M2 to M5 grills are still owed, and the M0 and M1 grills ended early at the user's request; their revisit items are in `docs/PROGRESS.md`. See `docs/PROGRESS.md` for status and `docs/DECISIONS.md` for every design decision (ADRs).
+**M7: workflow engine (member 1).** Contract `docs/contracts/m7.md` (being written), decisions ADR-018 and ADR-019. M6 is done and merged into main: web pages (ADR-017, `docs/contracts/m6-web.md`) and pull requests (ADR-031, `docs/contracts/m6.md`), plus CI on GitHub (ADR-030). The M2 to M6 grills are still owed, and the M0 and M1 grills ended early at the user's request; their revisit items are in `docs/PROGRESS.md`. See `docs/PROGRESS.md` for status and `docs/DECISIONS.md` for every design decision (ADRs).
 
 ## Stack (ADR-001)
 
