@@ -326,7 +326,12 @@ def set_role(conn, repo_id, user_id, role):
 
 
 def add_push(conn, repo_id, user_id, branch, old, new, forced):
-    """Log a push and return its id."""
+    """Log a push and return its id. Unless the branch is deleted, the engine hears of it in
+    the same transaction."""
+    if new is not None:
+        from forge import jobs_db  # here, as jobs_db.py imports this module
+
+        jobs_db.add_event(conn, repo_id, user_id, "push", branch, new)
     return conn.execute(
         "INSERT INTO pushes (repo_id, user_id, branch, old, new, forced)"
         " VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",

@@ -10,7 +10,7 @@ requires-python = ">=3.13"
 
 [project.optional-dependencies]
 dev = ["pytest", "httpx"]
-server = ["fastapi", "uvicorn", "psycopg[binary,pool]", "jinja2"]
+server = ["fastapi", "uvicorn", "psycopg[binary,pool]", "jinja2", "pyyaml"]
 
 [project.scripts]
 tgit = "tgit.cli:main"

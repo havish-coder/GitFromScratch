@@ -18,7 +18,7 @@ import psycopg
 from fastapi import Depends, HTTPException, Request
 from fastapi.responses import Response
 
-from forge import db, pulls_db
+from forge import db, jobs_db, pulls_db
 from forge.app import Body, check_role, find_access, json_body
 from forge.db import Taken
 from forge.protection import Protection, blocked, counting
@@ -286,6 +286,7 @@ def open_pull(pool, storage, user, owner, name, *, source, title, body):
     try:
         with pool.connection() as conn:
             pull = pulls_db.add_pull(conn, repo.id, user.id, source, title, body)
+            jobs_db.add_event(conn, repo.id, user.id, "pull request", source, tips[source])
     except Taken:
         raise Rejected("exists") from None
     return show_pull(pool, storage, user, owner, name, number=pull.number)
@@ -546,6 +547,8 @@ def add_check(pool, storage, user, owner, repo_name, /, *, commit, name, state):
     """The result of a check on a commit that a branch reaches."""
     repo, folder = _enter(pool, storage, user, owner, repo_name, "admin")
     _one_line("name", name, 100)
+    if " / " in name:  # a workflow's job reports these, so nobody turns one green by hand
+        raise HTTPException(422, 'names with " / " belong to workflows')
     _one_of("state", state, ("pending", "success", "failure"))
     if not re.fullmatch(refs.FULL_HASH, commit) or not reaches(folder, commit):
         raise HTTPException(404, "no such commit")
