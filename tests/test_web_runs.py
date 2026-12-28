@@ -16,6 +16,7 @@ pytest_plugins = ["forge_fixtures"]
 
 SHOP = "/ada/shop"
 RUNS = SHOP + "/runs"
+NEW = RUNS + "/new"  # the Run form
 ONE = RUNS + "/1"
 JOB = ONE + "/test"
 RLO = "\u202e"
@@ -85,8 +86,24 @@ def send(team, who, path, data=None, **options):
     return post(team.server, path, data or {}, team.token[who], **options)
 
 
-def manual_main(team):
-    return team.on_main(files(flow("workflow_dispatch", name="By hand")))
+def manual_main(team, **extra):
+    return team.on_main(files(flow("workflow_dispatch", name="By hand"), **extra))
+
+
+def selected(form, name):
+    """The values of `name` that the form has chosen already."""
+    return [option.attrs.get("value", option.text().strip())
+            for node in form.walk() if node.tag == "select" and node.attrs.get("name") == name
+            for option in node.all("option") if "selected" in option.attrs]
+
+
+def forbid(monkeypatch, where, *names):
+    """The server runs in a thread of this process, so it gets the patched functions."""
+    def forbidden(*args, **kwargs):
+        raise AssertionError("this page must not call this")
+
+    for name in names:
+        monkeypatch.setattr(where, name, forbidden)
 
 
 # --- the pages ------------------------------------------------------------------------
@@ -204,7 +221,11 @@ def test_who_is_kept_out(team):
         page(team, "rita", path)
         assert_to_login(team.server.request("GET", path), path)
         page(team, "sam", path, 404)
-    posts = [RUNS, ONE + "/cancel", ONE + "/again"]
+    page(team, "bob", NEW)
+    page(team, "rita", NEW, 403)
+    assert_to_login(team.server.request("GET", NEW), NEW)
+    page(team, "sam", NEW, 404)
+    posts = [NEW, ONE + "/cancel", ONE + "/again"]
     sent = {"workflow": "ci.yml", "branch": "main"}
     for path in posts:
         assert_to_login(post(team.server, path, sent))
@@ -238,23 +259,46 @@ def test_writers_get_the_buttons_that_would_work(team):
 # --- the Run form ----------------------------------------------------------------------
 
 
-def test_the_run_form_is_for_writers_when_main_has_a_manual_workflow(team):
+def test_the_list_links_writers_to_the_run_form_and_has_no_form(team):
+    add(team)  # main has no manual workflow: the list can't know, so the link is there
+    for who in ("bob", "amy", "ada"):
+        reply = page(team, who, RUNS)
+        assert NEW in urls(reply, RUNS), who
+        assert not forms(reply, NEW, RUNS) and not forms(reply, RUNS, RUNS), who
+    assert NEW not in urls(page(team, "rita", RUNS), RUNS)
+
+
+def test_the_list_never_reads_a_workflow_file(team, monkeypatch):
+    from forge import workflow
+
+    manual_main(team)
     add(team)
-    assert not forms(page(team, "bob", RUNS), RUNS, RUNS)  # main has no such workflow
+    forbid(monkeypatch, workflow, "files", "read")
+    assert NEW in urls(page(team, "bob", RUNS), RUNS)
+
+
+def test_the_run_form_offers_manual_workflows_of_main_and_the_branches(team):
+    for form in forms(page(team, "bob", NEW)):  # main has no such workflow
+        assert not choices(form, "workflow")
     manual_main(team)
     team.branch("story-a", files())
-    assert not forms(page(team, "rita", RUNS), RUNS, RUNS)
-    [form] = forms(page(team, "bob", RUNS), RUNS, RUNS)
+    [form] = forms(page(team, "bob", NEW), NEW, NEW)
     assert {"workflow", "branch"} <= set(fields(form))
     assert choices(form, "workflow") == {"ci.yml"}
     assert choices(form, "branch") == {"main", "story-a"}
 
 
+def test_the_run_form_never_reloads_itself(team):
+    manual_main(team)
+    add(team)
+    assert "refresh" not in page(team, "bob", NEW).headers
+    take(team)
+    assert "refresh" not in page(team, "bob", NEW).headers
+
+
 def test_the_run_form_starts_a_run(team):
     manual_main(team)
-    reply = send(team, "bob", RUNS, {"workflow": "ci.yml", "branch": "main"})
-    assert reply.status == 303
-    assert reply.headers["location"] in (ONE, RUNS)  # the contract doesn't say which
+    assert_redirect(send(team, "bob", NEW, {"workflow": "ci.yml", "branch": "main"}), ONE)
     [run] = run_rows(team.pool)
     assert (run["trigger"], run["branch"], run["commit"]) == ("manual", "main", team.main)
     assert "By hand" in words(page(team, "rita", ONE))
@@ -262,16 +306,20 @@ def test_the_run_form_starts_a_run(team):
 
 @pytest.mark.parametrize("workflow, branch", [
     ("ci.yml", "nothing"), ("other.yml", "main"), ("ci.yml", "pushed-only"),
-    ("<zq>", "main"), ("ci.yml", '"><zq onload=x>'),
+    ("zz.yml", "pushed-only"), ("<zq>", "main"), ("ci.yml", '"><zq onload=x>'),
 ])
-def test_a_refused_run_form_says_why_and_stays(team, workflow, branch):
-    manual_main(team)
-    add(team)  # an unfinished run is on the list
+def test_a_refused_run_form_says_why_and_keeps_what_was_chosen(team, workflow, branch):
+    manual_main(team, **{".tinyforge/workflows/zz.yml": flow("workflow_dispatch")})
+    add(team)  # an unfinished run
     team.branch("pushed-only", files(flow("push")))
-    plain = page(team, "bob", RUNS)
-    reply = check_page(send(team, "bob", RUNS, {"workflow": workflow, "branch": branch}), 409)
+    plain = page(team, "bob", NEW)
+    reply = check_page(send(team, "bob", NEW, {"workflow": workflow, "branch": branch}), 409)
     assert "refresh" not in reply.headers
     assert words(reply) != words(plain)
+    [form] = forms(reply, NEW, NEW)
+    for name, value in (("workflow", workflow), ("branch", branch)):
+        if value in choices(form, name):
+            assert selected(form, name) == [value], name
     assert len(run_rows(team.pool)) == 1
 
 
@@ -320,6 +368,113 @@ def test_what_waits_says_that_no_runner_is_there(team):
     cancel(team, run_rows(team.pool)[0]["id"])
     for path in [ONE, JOB]:  # nothing waits any more
         assert "runner" not in words(page(team, "rita", path)).lower(), path
+
+
+def silent_runner(team):
+    change(team.pool, "UPDATE runners SET seen = now() - interval '61 seconds'")
+
+
+def hinted(team):
+    return "runner" in words(page(team, "rita", RUNS)).lower()
+
+
+def test_the_list_says_that_no_runner_is_there_for_a_queued_run(team):
+    add(team)
+    assert hinted(team)
+    add_bare_runner(team.pool)
+    change(team.pool, "UPDATE runners SET seen = now()")
+    assert not hinted(team)
+    silent_runner(team)
+    assert hinted(team)
+
+
+def test_the_list_has_no_runner_hint_if_a_job_only_runs(team):
+    add(team)
+    take(team)
+    silent_runner(team)
+    assert not hinted(team)
+
+
+def test_the_list_has_the_runner_hint_for_a_job_waiting_in_a_running_run(team):
+    add(team, parsed(jobs={"build": [], "deploy": ["build"]}))
+    take(team)
+    silent_runner(team)
+    assert hinted(team)
+
+
+def test_only_the_first_page_of_the_list_refreshes_while_a_run_is_unfinished(team):
+    made = parsed("workflow_dispatch")
+    ids = [add(team, made, "manual") for _ in range(51)]
+    for run_id in ids[1:-1]:
+        cancel(team, run_id)
+    assert page(team, "rita", RUNS).headers.get("refresh") == "3"  # run 51 is queued
+    older = page(team, "rita", RUNS + "?before=2")  # run 1 is queued too
+    assert ONE in urls(older, RUNS) and "refresh" not in older.headers
+    cancel(team, ids[-1])
+    assert "refresh" not in page(team, "rita", RUNS).headers  # run 1 is not on this page
+    cancel(team, ids[0])
+    assert_redirect(send(team, "bob", RUNS + "/51/again"), RUNS + "/52")
+    take(team)
+    assert page(team, "rita", RUNS).headers.get("refresh") == "3"
+    cancel(team, run_rows(team.pool)[-1]["id"])
+    assert "refresh" not in page(team, "rita", RUNS).headers
+
+
+# --- the commit of a run ----------------------------------------------------------------
+
+
+def commit_is_linked(team, run_page, commit):
+    return f"{SHOP}/commits/{commit}" in urls(page(team, "rita", run_page), run_page)
+
+
+def test_the_commit_of_a_run_links_to_its_page_if_it_may(team, monkeypatch):
+    from forge import web_read
+
+    old, tip, gone = team.base, team.on_main(files()), "f" * 40
+    add(team, commit=tip)
+    add(team, commit=old, file="old.yml")
+    add(team, commit=gone, file="gone.yml")
+    add(team, commit=tip, file="lost.yml", branch="no-such-branch")
+    with monkeypatch.context() as patch:
+        forbid(patch, web_read, "reaches")  # unfinished: only the branch's tip is compared
+        assert commit_is_linked(team, ONE, tip)
+        assert not commit_is_linked(team, RUNS + "/2", old)
+        assert not commit_is_linked(team, RUNS + "/3", gone)
+        assert not commit_is_linked(team, RUNS + "/4", tip)
+    for run in run_rows(team.pool):
+        cancel(team, run["id"])
+    assert commit_is_linked(team, ONE, tip)
+    assert commit_is_linked(team, RUNS + "/2", old)
+    assert not commit_is_linked(team, RUNS + "/3", gone)
+
+
+# --- the log cut by its limit -----------------------------------------------------------
+
+
+def shown_log(team, monkeypatch, data, limit):
+    from forge import runs
+
+    monkeypatch.setattr(runs, "LOG_BYTES", limit)
+    add(team)
+    say(team, take(team), data)
+    return words(page(team, "rita", JOB))
+
+
+@pytest.mark.parametrize("rest", [b"[1;31m", b"1;31m", b";31m", b"31m"])
+def test_a_colour_code_cut_by_the_limit_leaves_no_rest(team, monkeypatch, rest):
+    data = b"x" * 20 + b"\x1b[1;31m" + b"red words\n"
+    text = shown_log(team, monkeypatch, data, len(rest + b"red words\n"))
+    assert "red words" in text
+    assert rest.decode() + "red words" not in text
+
+
+def test_a_first_line_that_begins_like_a_rest_stays_if_nothing_was_cut(team, monkeypatch):
+    assert "31m stays here" in shown_log(team, monkeypatch, b"31m stays here\n", 1000)
+
+
+def test_a_whole_line_that_begins_like_a_rest_stays_after_a_cut_above_it(team, monkeypatch):
+    text = shown_log(team, monkeypatch, b"pre\n31m stays here\n", len(b"31m stays here\n"))
+    assert "31m stays here" in text and "pre 31m" not in text
 
 
 # --- words from strangers ---------------------------------------------------------------

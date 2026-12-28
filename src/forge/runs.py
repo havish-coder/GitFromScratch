@@ -6,6 +6,7 @@ made or cancelled through jobs_db. The state of a run isn't stored: it follows f
 `at` is (pool, storage, user, owner, name).
 """
 
+import re
 from contextlib import contextmanager
 from datetime import timezone
 
@@ -20,6 +21,8 @@ from tgit import refs
 PAGE = 50  # runs in one answer of the list                 (these three are read at call time)
 LOG_LINES = 2000  # the most of a log that is shown
 LOG_BYTES = 512 * 1024
+COLOUR = re.compile(rb"\x1b\[[0-9;:]*m")
+CODE_ROOM = 32  # bytes read above the limit, to see a colour code that the cut goes through
 SHORT = """SELECT runs.id, runs.number, runs.workflow, runs.title, runs.trigger,
     (SELECT old.number FROM runs old WHERE old.id = runs.again_of) AS again_of,
     runs.branch, runs.commit, users.name AS user_name, runs.created, runs.ended,
@@ -136,6 +139,18 @@ def list_runs(pool, storage, user, owner, name, before=None):
             "runner": runner}
 
 
+def waits(pool, storage, user, owner, name, *, numbers):
+    """Whether a job of the runs with these numbers is waiting or queued."""
+    repo = _enter(pool, storage, user, owner, name, "read")[0].repo
+    with _reading(pool) as cursor:
+        return cursor.execute(
+            "SELECT EXISTS (SELECT 1 FROM jobs JOIN runs ON runs.id = jobs.run_id"
+            " WHERE runs.repo_id = %s AND runs.number = ANY(%s)"
+            " AND jobs.state IN ('waiting', 'queued')) AS waits",
+            (repo.id, list(numbers)),
+        ).fetchone()["waits"]
+
+
 def show_run(pool, storage, user, owner, name, *, number):
     access = _enter(pool, storage, user, owner, name, "read")[0]
     writes = RANK[access.role] >= RANK["write"]
@@ -173,7 +188,7 @@ def _end_of_log(cursor, job_id, attempt):
     rows = cursor.execute(
         f"SELECT data {of_try} AND start + length(data) >= (SELECT start + length(data)"
         f" {of_try} ORDER BY start DESC LIMIT 1) - %(most)s ORDER BY start",
-        {"job": job_id, "try": attempt, "most": LOG_BYTES + 1},
+        {"job": job_id, "try": attempt, "most": LOG_BYTES + CODE_ROOM},
     ).fetchall()
     return b"".join(row["data"] for row in rows)
 
@@ -181,13 +196,20 @@ def _end_of_log(cursor, job_id, attempt):
 def _tail(data):
     """(the end of `data` within both limits, whether something is missing above it).
 
-    The cut is at the start of a line; a single line that is too long is cut inside.
+    The cut is at the start of a line; a single line that is too long is cut inside, but never
+    inside a colour code: its rest would be shown as text.
     """
     left_out = len(data) > LOG_BYTES
     if left_out:
         cut = len(data) - LOG_BYTES
         newline = data.find(b"\n", cut - 1)
-        data = data[newline + 1:] if 0 <= newline < len(data) - 1 else data[cut:]
+        if 0 <= newline < len(data) - 1:
+            cut = newline + 1
+        else:
+            escape = data.rfind(b"\x1b", 0, cut)
+            code = COLOUR.match(data, escape) if escape >= 0 else None
+            cut = max(cut, code.end()) if code else cut
+        data = data[cut:]
     at = len(data) - data.endswith(b"\n")  # where the last line ends
     for _ in range(LOG_LINES):  # one newline back for each line that stays
         at = data.rfind(b"\n", 0, at)

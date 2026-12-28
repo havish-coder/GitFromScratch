@@ -394,6 +394,33 @@ def test_the_cut_may_fall_inside_a_utf_8_character(team):
     tail(team, whole, 64 * KIB, 3)
 
 
+def cut(team, monkeypatch, limit, *pieces):
+    """(log, left_out) of a log sent in `pieces`, with `limit` as LOG_BYTES."""
+    monkeypatch.setattr(mod(), "LOG_BYTES", limit)
+    taken = running(team)
+    for piece in pieces:
+        say(team, taken, piece)
+    found = logged(team)
+    return found["log"], found["left_out"]
+
+
+def test_a_log_of_exactly_the_limit_leaves_nothing_out(team, monkeypatch):
+    assert cut(team, monkeypatch, 10, b"abcd\n", b"efgh\n") == (b"abcd\nefgh\n", False)
+
+
+def test_one_byte_more_than_the_limit_leaves_it_out(team, monkeypatch):
+    assert cut(team, monkeypatch, 10, b"a", b"bcde\nfghi\n") == (b"fghi\n", True)
+
+
+def test_one_long_line_one_byte_over_the_limit_loses_its_first_byte(team, monkeypatch):
+    assert cut(team, monkeypatch, 10, b"a", b"bcdefghij\n") == (b"bcdefghij\n", True)
+
+
+def test_a_cut_on_the_start_of_a_line_keeps_that_line(team, monkeypatch):
+    found = cut(team, monkeypatch, 10, b"pre\n", b"bbbb\n", b"cccc\n")
+    assert found == (b"bbbb\ncccc\n", True)
+
+
 def test_an_older_try_keeps_its_own_log(team):
     runs = mod()
     taken = running(team)

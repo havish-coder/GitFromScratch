@@ -96,42 +96,45 @@ def job_about(run_page, job):
 # --- the list, and the Run form ------------------------------------------------
 
 
-def listing(here, request, refused=(200, None), workflow="", branch=""):
+def listing(here, request):
     before = parameters(request).get(b"before")
     before = None if before is None else positive(before)
     found = runs.list_runs(*here.at, before=before)
     page = here.base + "/runs"
-    form = None
-    if here.role != "read":
-        choice = runs.manual(*here.at)
-        if choice["workflows"]:
-            branch = branch or refs.read_head(here.folder)[0]
-            form = {
-                "workflows": [
-                    (item["file"], f"{shown(item['title'])} ({shown(item['file'])})",
-                     item["file"] == workflow)
-                    for item in choice["workflows"]
-                ],
-                "branches": [(name, shown(name), name == branch) for name in choice["branches"]],
-            }
     rows = [about(here, run) for run in found["runs"]]
-    unfinished = any(row["state"] in ("queued", "running") for row in rows)
     values = {
-        "message": refused[1], "page": page, "rows": rows, "form": form,
-        "nobody": unfinished and not found["runner"],
+        "rows": rows,
+        "new_url": page + "/new" if here.role != "read" else None,
+        "nobody": not found["runner"]
+        and runs.waits(*here.at, numbers=[row["number"] for row in rows]),
         "older": f"{page}?before={rows[-1]['number']}" if found["more"] else None,
         "newest": page if before else None,
     }
-    if unfinished and before is None and not refused[1]:
+    if before is None and any(row["state"] in ("queued", "running") for row in rows):
         values["headers"] = REFRESH
-    return "runs.html", refused[0], values
+    return "runs.html", 200, values
+
+
+def new_form(here, request, refused=(200, None), workflow="", branch=""):
+    """It never reloads itself, or it would forget what was chosen."""
+    choice = runs.manual(*here.at)
+    branch = branch or refs.read_head(here.folder)[0]
+    return "run_new.html", refused[0], {
+        "message": refused[1],
+        "workflows": [
+            (item["file"], f"{shown(item['title'])} ({shown(item['file'])})",
+             item["file"] == workflow)
+            for item in choice["workflows"]
+        ],
+        "branches": [(name, shown(name), name == branch) for name in choice["branches"]],
+    }
 
 
 def start(here, request, form):
     workflow, branch = form.get("workflow", ""), form.get("branch", "")
     refused, number = refusal(runs.start_run, *here.at, workflow=workflow, branch=branch)
     if refused:
-        return listing(here, request, refused, workflow, branch)
+        return new_form(here, request, refused, workflow, branch)
     return f"{here.base}/runs/{number}"
 
 
@@ -143,8 +146,13 @@ def show(here, request, refused=(200, None)):
     run = runs.show_run(*here.at, number=number)
     values = about(here, run)
     page = values["href"]
-    # A commit that no branch reaches any more has no page of its own.
-    linked = web_read.reaches(here.folder, run["commit"])
+    going = run["state"] in ("queued", "running")
+    # A commit that no branch reaches any more has no page of its own. While the page reloads
+    # itself only the branch's tip is compared: reaches() can walk the whole history.
+    if going:
+        linked = refs.branches(here.folder).get(run["branch"]) == run["commit"]
+    else:
+        linked = web_read.reaches(here.folder, run["commit"])
     jobs = [job_about(page, job) for job in run["jobs"]]
     values |= {
         "message": refused[1], "list": here.base + "/runs",
@@ -154,7 +162,7 @@ def show(here, request, refused=(200, None)):
         "can_again": run["again"], "can_cancel": run["cancel"],
         "nobody": not run["runner"] and any(job["state"] in WAITING for job in jobs),
     }
-    if run["state"] in ("queued", "running") and not refused[1]:
+    if going and not refused[1]:
         values["headers"] = REFRESH
     return "run.html", refused[0], values
 

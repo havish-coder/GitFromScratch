@@ -422,7 +422,9 @@ def create_pages(pool, storage):
             Route("/{owner}/{name}/rules", pull_page("admin", web_pulls.rules, "rules")),
             post("/{owner}/{name}/rules", pull_action("admin", web_pulls.save_rules, "rules")),
             Route("/{owner}/{name}/runs", pull_page("read", web_runs.listing, "actions")),
-            post("/{owner}/{name}/runs", pull_action("write", web_runs.start, "actions")),
+            Route("/{owner}/{name}/runs/new",
+                  pull_page("write", web_runs.new_form, "actions")),
+            post("/{owner}/{name}/runs/new", pull_action("write", web_runs.start, "actions")),
             Route("/{owner}/{name}/runs/{number}",
                   pull_page("read", web_runs.show, "actions")),
             # A job may be called "again" or "cancel": GET shows it, POST is the button.

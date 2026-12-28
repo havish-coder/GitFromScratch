@@ -298,7 +298,6 @@ h1 .badge { font: 600 16px/1.5 var(--body); text-shadow: none; vertical-align: m
 .hint { margin: 16px 0; padding: 12px 16px; border-left: 3px solid var(--yellow); background: var(--panel); }
 .meta + .alert, .meta + .actions { margin-top: 16px; }
 .back { margin: 0 0 12px; }
-.run-form { margin: 0 0 24px; }
 .reason { color: var(--removed-text); }
 .steps { margin: 0 0 32px; padding-left: 28px; }
 .steps .command { margin-bottom: 8px; }

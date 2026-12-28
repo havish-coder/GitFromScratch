@@ -1,29 +1,11 @@
 {% extends "repo.html" %}
 {% block title %}Actions of {{ repo.owner }}/{{ repo.name }}{% endblock %}
 {% block main %}
-<h1>Actions</h1>
-{% if message %}<p class="alert" role="alert">{{ message }}</p>{% endif %}
+<div class="bar heading">
+  <h1>Actions</h1>
+  {% if new_url %}<a class="button" href="{{ new_url }}">Run a workflow</a>{% endif %}
+</div>
 {% if nobody %}{% include "no_runner.html" %}{% endif %}
-{% if form %}
-<section class="panel run-form" aria-labelledby="start">
-  <h2 id="start">Run a workflow</h2>
-  <form class="line-form" method="post" action="{{ page }}">
-    <div class="grow">
-      <label for="workflow">Workflow</label>
-      <select class="field" id="workflow" name="workflow">
-        {% for value, text, chosen in form.workflows %}<option value="{{ value }}"{% if chosen %} selected{% endif %}>{{ text }}</option>{% endfor %}
-      </select>
-    </div>
-    <div class="grow">
-      <label for="branch">Branch</label>
-      <select class="field" id="branch" name="branch">
-        {% for value, text, chosen in form.branches %}<option value="{{ value }}"{% if chosen %} selected{% endif %}>{{ text }}</option>{% endfor %}
-      </select>
-    </div>
-    <button class="button" type="submit">Run</button>
-  </form>
-</section>
-{% endif %}
 {% if rows %}
 <ul class="list">
   {% for row in rows %}
