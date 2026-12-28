@@ -1,0 +1,36 @@
+{% extends "repo.html" %}
+{% block title %}{{ job.name }}, run #{{ number }}{% endblock %}
+{% block main %}
+<p class="back"><a href="{{ href }}">Run #{{ number }}: <span class="name">{{ title }}</span></a></p>
+<h1><span class="name">{{ job.name }}</span> <span class="badge run-{{ job.state }}">{{ job.state }}</span></h1>
+<div class="meta">
+  <span>image <span class="hash">{{ job.image }}</span></span>
+  {% if job.needs %}<span>needs {{ job.needs|join(", ") }}</span>{% endif %}
+  {% if job.took %}<span>took {{ job.took }}</span>{% endif %}
+  {% if job.started %}<span>since {{ job.started }}</span>{% endif %}
+</div>
+{% if job.reason %}<p class="alert">{{ job.reason }}</p>{% endif %}
+{% if nobody %}{% include "no_runner.html" %}{% endif %}
+{% if tries %}
+<nav class="filter" aria-label="Tries">
+  {% for n, link, current in tries %}<a href="{{ link }}"{% if current %} aria-current="page"{% endif %}>Try {{ n }}</a>{% endfor %}
+</nav>
+{% endif %}
+<h2 class="part">Steps</h2>
+<ol class="steps">
+  {% for step in steps %}<li><pre class="command">{{ step }}</pre></li>{% endfor %}
+</ol>
+<div class="bar heading">
+  <h2>Log</h2>
+  {% if log %}<a href="#end">To the end</a>{% endif %}
+</div>
+{% if left_out %}<p class="muted">earlier lines are left out</p>{% endif %}
+{% if log %}
+<pre class="log">
+{% for is_step, line in log %}{% if is_step %}<span class="log-step">{{ line }}</span>{% else %}{{ line }}{% endif %}
+{% endfor %}</pre>
+{% else %}
+<p class="muted">There is no log yet.</p>
+{% endif %}
+<span id="end"></span>
+{% endblock %}

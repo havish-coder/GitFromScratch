@@ -1,0 +1,43 @@
+{% extends "repo.html" %}
+{% block title %}{{ title }}, run #{{ number }}{% endblock %}
+{% block main %}
+<p class="back"><a href="{{ list }}">All runs</a></p>
+<h1><span class="faint">#{{ number }}</span> <span class="name">{{ title }}</span> <span class="badge run-{{ state }}">{{ state }}</span></h1>
+<div class="meta">
+  <span class="name">{{ workflow }}</span>
+  <span>{{ trigger }} on <strong class="name">{{ branch }}</strong></span>
+  <span>commit {% if commit_href %}<a class="hash" href="{{ commit_href }}">{{ short }}</a>{% else %}<span class="hash">{{ short }}</span>{% endif %}</span>
+  <span>by <strong>{{ by }}</strong>, {{ created }}</span>
+  {% if took %}<span>took {{ took }}</span>{% endif %}
+  {% if again_of %}<span>run again from <a href="{{ again_of_href }}">#{{ again_of }}</a></span>{% endif %}
+</div>
+{% if message %}<p class="alert" role="alert">{{ message }}</p>{% endif %}
+{% if nobody %}{% include "no_runner.html" %}{% endif %}
+{% if can_again or can_cancel %}
+<div class="bar actions">
+  {% if can_again %}<form method="post" action="{{ href }}/again"><button class="button" type="submit">Run again</button></form>{% endif %}
+  {% if can_cancel %}<form method="post" action="{{ href }}/cancel"><button class="button quiet" type="submit">Cancel</button></form>{% endif %}
+</div>
+{% endif %}
+{% if error %}
+<section class="panel" aria-labelledby="error">
+  <h2 id="error">This file can't be used</h2>
+  <pre class="command">{{ error }}</pre>
+</section>
+{% else %}
+<h2 class="part">Jobs</h2>
+<ol class="list">
+  {% for job in jobs %}
+  <li class="row">
+    <div class="grow">
+      <a class="row-title name" href="{{ job.href }}">{{ job.name }}</a>
+      <div class="muted">{% if job.needs %}needs {{ job.needs|join(", ") }}{% else %}needs no other job{% endif %}{% if job.took %} &middot; took {{ job.took }}{% endif %}{% if job.started %} &middot; since {{ job.started }}{% endif %}</div>
+      {% if job.reason %}<div class="reason">{{ job.reason }}</div>{% endif %}
+      <a href="{{ job.href }}">Log</a>
+    </div>
+    <span class="badge run-{{ job.state }}">{{ job.state }}</span>
+  </li>
+  {% endfor %}
+</ol>
+{% endif %}
+{% endblock %}

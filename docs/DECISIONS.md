@@ -378,6 +378,67 @@ Skipped as a separate step at the user's request. Depth is calibrated during eac
 - "Last changed" and the history read many commits for each page. That is fine at our size.
 - README files are shown as plain text.
 
+## ADR-018: The workflow engine and its queue (2026-12-28, M7 plan)
+
+**Context.** Tests take minutes, so a push can't wait for them. ADR-005 (the YAML subset) was provisional. The user chose PostgreSQL for the queue and found eight of the eleven problems below in the first plan. The interfaces are in `docs/contracts/m7.md`.
+
+**Decision.**
+1. **The queue is a table in PostgreSQL.** Runners take rows with `FOR UPDATE SKIP LOCKED`.
+2. **Push and event are saved in one transaction.** A thread of the server, the engine, reads the events and creates the jobs.
+3. **A lease, not a promise:** a runner has to be heard every 60 s, and every hand-out has a new key. Old keys are refused.
+4. **The YAML subset of ADR-005 is confirmed,** with `schedule` and `workflow_dispatch`. Anything unknown is an error. Jobs share nothing; each starts from the commit.
+5. **One run for each workflow and commit.** Runs of a schedule or of the button are extra and write no checks.
+6. **A pull request tests the head of its branch,** not a trial merge.
+7. **A skipped job counts as failed.**
+
+**The eleven problems, and what answers them**
+
+| # | Problem | Answer |
+|---|---|---|
+| 1 | The log of a second try looks like a copy of the first | stored under job, try and position |
+| 2 | An admin turns a failed check green by hand | names with ` / ` can't be reported by people |
+| 3 | A missing image is downloaded from a stranger | `--pull never` |
+| 4 | A push is saved without its event | the engine looks at the newest commit of every branch once a minute |
+| 5 | After a restart every running job looks dead | 60 s of patience after a start |
+| 6 | Run number 21 | is saved and waits |
+| 7 | "Run again" changes what a run reports | only finished runs, and they report as before |
+| 8 | How a runner learns of a cancel | the answer to its next heartbeat |
+| 9 | The computer slept | a gap counts as a restart, and not as running time |
+| 10 | Two "Run again" of the same run | only the newest that reports; an index allows one at a time |
+| 11 | The lost push was to `main` | the look covers every branch, so `main` too |
+
+**Why.**
+- Choice 1: a job and its check are saved together or not at all. With Redis beside PostgreSQL, a crash between the two would leave them disagreeing. Jobs take minutes, so the faster queue would win nothing.
+- Choice 3: nobody can tell a dead runner from a silent one. The key makes the difference harmless.
+- Choice 6: checks belong to the head, as in M6. The rule `up_to_date` covers what a trial merge would.
+- Choice 7: otherwise a required check could be avoided by making the job before it fail.
+
+**Trade-off.**
+- A job may run twice. Harmless for tests, not for deploys (M8).
+- The engine lives in the server's process: no server, no new runs. The events wait.
+- Asking every two seconds is a bit slower than being told, but needs no open connection.
+
+## ADR-019: The runner and its limits (2026-12-28, M7 plan)
+
+**Context.** A job runs whatever somebody has pushed, on the user's own computer, beside other projects and their databases.
+
+**Decision.**
+1. **The runner is a program of its own** that knows only the server's address and a token. It never sees the database.
+2. **Each job gets a fresh container without a network,** without rights, with limits for memory, CPU, processes, time and log.
+3. **Only images on the runner's own list,** and it never downloads any.
+4. **The files come as a tar from the server** and go straight into the container. They never lie on the computer's disk.
+5. **It uses the `docker` command,** not a library.
+6. **The demo project (ADR-007) is confirmed:** cleaning a CSV and training a model in M7, serving it in M8. Its tools are in our image `tinyforge/job`.
+
+**Why.**
+- Choice 2: with Docker Desktop, a container can reach the ports of the computer itself. Looking for bad code can't work, since a harmful script looks like any other. Limiting what it can reach does.
+- Choice 3: otherwise a workflow could name any image on this computer and print what is inside.
+- Choice 4: file names from strangers never become paths on Windows, and the antivirus has nothing to take away.
+
+**Trade-off.**
+- No `pip install` in a job: every tool has to be in the image.
+- A container shares the kernel with others. It is a strong fence, not a perfect one.
+
 ## ADR-030: Tests run on GitHub for every push and pull request (2026-12-24, HANDOVER task 1)
 
 **Context.** Two members change the code. Until now the tests ran only when somebody started them, and the result depended on that computer: an older Git (2.47) made 46 tests fail, and Windows without long paths made 3 fail.

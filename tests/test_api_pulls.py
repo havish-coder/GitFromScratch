@@ -494,3 +494,66 @@ def test_reads_use_one_connection_and_give_it_back(make_server, small_pool, make
     team.review("dan", "approve", head)
     assert team.merge(head).status == 200
     assert team.show()["state"] == "merged"
+
+
+@pytest.mark.parametrize("sent", ["\0", "\ud800", "", "x" * 5000],
+                         ids=["nul", "surrogate", "empty", "long"])
+def test_no_hash_for_a_gone_source_is_head_moved(team, head, sent):
+    """Only a hash may reach the database: other text was a 500 there."""
+    team.pushed(team.shop.push(None, head, "story-a"))
+    refused(team.merge(head), 409, "gone")  # a well-formed one, as before
+    refused(team.merge(sent), 409, "head moved")
+
+
+def repeated_lines(seed, count, values):
+    """Few different lines, many times: the slowest thing to search."""
+    import random
+
+    rng = random.Random(seed)
+    return b"".join(b"%d\n" % rng.randrange(values) for _ in range(count))
+
+
+def test_the_work_of_a_diff_is_limited_for_all_files_together(team, monkeypatch):
+    """Each file alone takes about 70,000 steps of the search."""
+    from forge import pulls
+
+    one, two = [repeated_lines(n, 300, 20) for n in (1, 2)]
+    team.on_main({"f": one, "g": one})
+    team.branch("story-a", {"f": two, "g": one}, team.main)
+    team.branch("both", {"f": two, "g": two}, team.main)
+    team.open()
+    team.open("both")
+    assert team.ask("rita", "GET", "/pulls/2/diff").status == 200
+    monkeypatch.setattr(pulls, "MAX_WORK", 100_000, raising=False)
+    assert team.ask("rita", "GET", "/pulls/1/diff").status == 200
+    refused(team.ask("rita", "GET", "/pulls/2/diff"), 413)
+
+
+def test_with_little_work_left_a_normal_pull_request_is_as_before(team, head, monkeypatch):
+    from forge import pulls
+
+    monkeypatch.setattr(pulls, "MAX_WORK", 100)
+    pulls._remembered.cache_clear()  # opening it has compared already
+    assert team.show()["merge"] == "clean"
+    assert team.ask("rita", "GET", "/pulls/1/diff").status == 200
+
+
+def test_the_diff_of_9000_repeated_lines_stops_at_the_real_limit(team, monkeypatch):
+    """It took 14 to 38 seconds. The work is counted, not the time."""
+    from forge import pulls
+
+    assert pulls.MAX_WORK == 2_000_000
+    team.on_main({"f": repeated_lines(1, 9000, 50)})
+    team.branch("story-a", {"f": repeated_lines(2, 9000, 50)}, team.main)
+    # Opening compares for a merge, which has its own test: only the diff is watched.
+    team.open()
+    given, real = [], pulls.compare_lines
+
+    def watched(old, new, limit=None, work=None):
+        given.append(work)
+        return real(old, new, limit, work)
+
+    monkeypatch.setattr(pulls, "compare_lines", watched)
+    refused(team.ask("rita", "GET", "/pulls/1/diff"), 413)
+    assert given and given[0] is not None and all(work is given[0] for work in given)
+    assert 0 <= given[0].left <= pulls.MAX_WORK

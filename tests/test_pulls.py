@@ -405,3 +405,47 @@ def test_a_failure_halfway_leaves_no_commit(cases, monkeypatch):
     with pytest.raises(ZeroDivisionError):
         merge_commit(repo, oids[f"m{n}"], oids[f"s{n}"])
     assert stored == ["blob", "trees"]
+
+
+# --- the work of the search ----------------------------------------------------------
+
+
+def repeated(tmp_path, names):
+    """Each file is changed on both sides, in lines that repeat: about 135,000 steps of
+    the search for one file."""
+    rng = random.Random(1)
+    sides = [b"".join(b"%d\n" % rng.randrange(20) for _ in range(300)) for _ in range(3)]
+    return build(
+        tmp_path / "r",
+        [(label, parent, {name: data for name in names}) for label, parent, data in
+         zip(["base", "m", "s"], ["", "base", "base"], sides)], {"main": "m", "s": "s"})
+
+
+def test_a_merge_that_takes_too_much_work_is_impossible(tmp_path, monkeypatch):
+    from forge import pulls
+
+    repo, oids = repeated(tmp_path, [b"f"])
+    assert compare(repo, oids["m"], oids["s"]).merge != "impossible"
+    monkeypatch.setattr(pulls, "MAX_WORK", 1000, raising=False)
+    monkeypatch.setattr(pulls, "merge_files", lambda *_: pytest.fail("it was merged"))
+    assert compare(repo, oids["m"], oids["s"]).merge == "impossible"
+
+
+def test_all_files_of_a_merge_share_the_work(tmp_path, monkeypatch):
+    from forge import pulls
+
+    one, one_oids = repeated(tmp_path / "one", [b"f"])
+    two, two_oids = repeated(tmp_path / "two", [b"f", b"g"])
+    monkeypatch.setattr(pulls, "MAX_WORK", 200_000, raising=False)
+    assert compare(one, one_oids["m"], one_oids["s"]).merge != "impossible"
+    assert compare(two, two_oids["m"], two_oids["s"]).merge == "impossible"
+
+
+def test_a_normal_merge_needs_little_work(cases, monkeypatch):
+    from forge import pulls
+
+    assert pulls.MAX_WORK == 2_000_000
+    monkeypatch.setattr(pulls, "MAX_WORK", 100)
+    repo, oids = cases
+    n = list(CASES).index("one file, far apart")
+    assert compare(repo, oids[f"m{n}"], oids[f"s{n}"]).merge == "clean"

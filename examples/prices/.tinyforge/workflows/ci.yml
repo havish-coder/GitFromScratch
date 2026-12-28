@@ -1,0 +1,20 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  test:
+    image: tinyforge/job
+    steps:
+      - run: pytest -q
+  lint:
+    image: tinyforge/job
+    steps:
+      - run: ruff check .
+      - run: ruff format --check .
+  report:
+    image: tinyforge/job
+    needs: [test, lint]
+    steps:
+      - run: python -m prices.report

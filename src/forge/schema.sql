@@ -130,3 +130,90 @@ CREATE TABLE IF NOT EXISTS protections (
     checks     text[]  NOT NULL,
     up_to_date boolean NOT NULL
 );
+
+-- What the engine still has to look at. A row is deleted together with creating its runs.
+CREATE TABLE IF NOT EXISTS events (
+    id      bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    repo_id bigint      NOT NULL REFERENCES repos,
+    user_id bigint      NOT NULL REFERENCES users,
+    kind    text        NOT NULL CHECK (kind IN ('push', 'pull request')),
+    branch  text        NOT NULL,
+    commit  text        NOT NULL CHECK (commit ~ '^[0-9a-f]{40}$'),
+    created timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS runs (
+    id       bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    repo_id  bigint      NOT NULL REFERENCES repos,
+    number   integer     NOT NULL CHECK (number > 0),
+    workflow text        NOT NULL,           -- the file name, like ci.yml
+    title    text        NOT NULL,           -- its `name:`, or the file name
+    trigger  text        NOT NULL CHECK (trigger IN ('push', 'pull request', 'schedule', 'manual')),
+    again_of bigint      REFERENCES runs,    -- made by "Run again" from this one
+    branch   text        NOT NULL,
+    commit   text        NOT NULL CHECK (commit ~ '^[0-9a-f]{40}$'),
+    user_id  bigint      NOT NULL REFERENCES users,
+    reports  boolean     NOT NULL,
+    error    text,                           -- why the file can't be used; then it has no jobs
+    created  timestamptz NOT NULL DEFAULT now(),
+    ended    timestamptz,
+    UNIQUE (repo_id, number),
+    CHECK (error IS NULL OR ended IS NOT NULL),
+    CHECK (reports = (trigger IN ('push', 'pull request')))
+);
+-- One run for each workflow and commit, however often the engine looks.
+CREATE UNIQUE INDEX IF NOT EXISTS runs_once ON runs (repo_id, workflow, commit)
+    WHERE reports AND again_of IS NULL;
+-- At most one of them is going, so an older one can never overwrite a newer check.
+CREATE UNIQUE INDEX IF NOT EXISTS runs_going ON runs (repo_id, workflow, commit)
+    WHERE reports AND ended IS NULL;
+CREATE INDEX IF NOT EXISTS runs_open ON runs (repo_id, id) WHERE ended IS NULL;
+
+CREATE TABLE IF NOT EXISTS runners (
+    id         bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    name       text        NOT NULL UNIQUE,
+    token_hash text        NOT NULL UNIQUE,
+    created    timestamptz NOT NULL DEFAULT now(),
+    seen       timestamptz
+);
+
+CREATE TABLE IF NOT EXISTS jobs (
+    id        bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    run_id    bigint      NOT NULL REFERENCES runs,
+    name      text        NOT NULL,
+    needs     text[]      NOT NULL,
+    image     text        NOT NULL,
+    steps     text[]      NOT NULL,
+    state     text        NOT NULL CHECK (state IN
+              ('waiting', 'queued', 'running', 'success', 'failure', 'skipped', 'cancelled')),
+    reason    text,                          -- why it failed, in words
+    tries     integer     NOT NULL DEFAULT 0,
+    runner_id bigint      REFERENCES runners,
+    key_hash  text,                          -- of the newest hand-out
+    alive     timestamptz,                   -- when its runner was last heard
+    used      interval    NOT NULL DEFAULT '0',  -- running time of this try, without gaps
+    log_size  bigint      NOT NULL DEFAULT 0,    -- of this try
+    started   timestamptz,
+    ended     timestamptz,
+    UNIQUE (run_id, name),
+    CHECK (state <> 'running' OR (key_hash IS NOT NULL AND alive IS NOT NULL)),
+    CHECK ((ended IS NOT NULL) = (state IN ('success', 'failure', 'skipped', 'cancelled')))
+);
+CREATE INDEX IF NOT EXISTS jobs_queued ON jobs (id) WHERE state = 'queued';
+CREATE INDEX IF NOT EXISTS jobs_running ON jobs (alive) WHERE state = 'running';
+
+CREATE TABLE IF NOT EXISTS log_parts (
+    job_id bigint  NOT NULL REFERENCES jobs,
+    try    integer NOT NULL,
+    start  bigint  NOT NULL,                 -- position of its first byte in the log of this try
+    data   bytea   NOT NULL,
+    PRIMARY KEY (job_id, try, start)
+);
+
+CREATE TABLE IF NOT EXISTS schedules (
+    repo_id  bigint      NOT NULL REFERENCES repos,
+    workflow text        NOT NULL,
+    cron     text        NOT NULL,
+    next     timestamptz NOT NULL,
+    PRIMARY KEY (repo_id, workflow, cron)
+);

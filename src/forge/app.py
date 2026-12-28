@@ -207,7 +207,7 @@ def find_access(pool, owner, name, user, needed):
 
 
 def create_app(pool, storage):
-    from forge import pulls  # here, as pulls.py imports this module
+    from forge import pulls, runner_api  # here, as they import this module
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, redirect_slashes=False)
     add_handlers(app)
@@ -365,4 +365,5 @@ def create_app(pool, storage):
         return {"branch": sent.branch, "old": sent.old, "new": sent.new}
 
     pulls.add_routes(app, pool, storage, access)
+    runner_api.add_routes(app, pool, storage, bearer)
     return app

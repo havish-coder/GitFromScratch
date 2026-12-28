@@ -1,0 +1,27 @@
+{% extends "repo.html" %}
+{% block title %}Run a workflow{% endblock %}
+{% block main %}
+<h1>Run a workflow</h1>
+{% if message %}<p class="alert" role="alert">{{ message }}</p>{% endif %}
+{% if workflows %}
+<form class="stack" method="post" action="/{{ repo.owner }}/{{ repo.name }}/runs/new">
+  <div>
+    <label for="workflow">Workflow</label>
+    <select class="field" id="workflow" name="workflow">
+      {% for value, text, chosen in workflows %}<option value="{{ value }}"{% if chosen %} selected{% endif %}>{{ text }}</option>{% endfor %}
+    </select>
+  </div>
+  <div>
+    <label for="branch">Branch</label>
+    <select class="field" id="branch" name="branch">
+      {% for value, text, chosen in branches %}<option value="{{ value }}"{% if chosen %} selected{% endif %}>{{ text }}</option>{% endfor %}
+    </select>
+  </div>
+  <button class="button" type="submit">Run</button>
+</form>
+{% else %}
+<p>No workflow of main can be run by hand. To allow it, add these lines to a workflow file:</p>
+<pre class="command">on:
+  workflow_dispatch:</pre>
+{% endif %}
+{% endblock %}

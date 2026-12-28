@@ -284,3 +284,23 @@ form.on-line { padding: 16px; border: 1px solid var(--cyan); background: var(--p
   .line-form > * { flex: 1 1 100%; }
   .skyline { opacity: 0.45; }  /* the tabs run over it here */
 }
+
+/* --- workflow runs ----------------------------------------------------------- */
+
+/* The word in a badge says the state; its colour only helps to find it. */
+.badge.run-success { background: var(--cyan); color: var(--ground); font-weight: 600; }
+.badge.run-failure { background: var(--magenta); color: var(--ground); font-weight: 600; }
+.badge.run-running { background: var(--yellow); color: var(--ground); font-weight: 600; }
+.badge.run-queued, .badge.run-waiting, .badge.run-skipped, .badge.run-cancelled {
+  background: var(--panel-high); color: var(--muted);
+}
+h1 .badge { font: 600 16px/1.5 var(--body); text-shadow: none; vertical-align: middle; }
+.hint { margin: 16px 0; padding: 12px 16px; border-left: 3px solid var(--yellow); background: var(--panel); }
+.meta + .alert, .meta + .actions { margin-top: 16px; }
+.back { margin: 0 0 12px; }
+.reason { color: var(--removed-text); }
+.steps { margin: 0 0 32px; padding-left: 28px; }
+.steps .command { margin-bottom: 8px; }
+/* long lines wrap inside the box, so the page never scrolls sideways */
+.log { border: 1px solid var(--line); background: var(--ground); white-space: pre-wrap; overflow-wrap: anywhere; }
+.log-step { color: var(--yellow); font-weight: 500; }

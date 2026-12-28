@@ -17,7 +17,7 @@ from urllib.parse import quote
 
 from starlette.exceptions import HTTPException
 
-from forge import pulls, web_read
+from forge import pulls, runs, web_read
 from forge.app import RANK
 from forge.storage import Rejected
 from forge.web_repo import file_diff, parameters, shown, when
@@ -189,6 +189,7 @@ def show(here, request, refused=(200, None), comment="", review="", verdict=""):
     is_open, is_author = pull["state"] == "open", pull["author"] == here.user.name
     # Commits that no branch reaches any more have no page of their own.
     linked = bool(head) and web_read.reaches(here.folder, head)
+    links = runs.check_links(*here.at, commit=head) if head else {}
     return "pull.html", refused[0], {
         "message": refused[1], "page": page, "number": number, "head": head,
         "title": shown(pull["title"]), "body": paragraphs(pull["body"]), "state": pull["state"],
@@ -203,7 +204,10 @@ def show(here, request, refused=(200, None), comment="", review="", verdict=""):
         "fix": pull["merge"] == "conflicts" or "behind" in pull["blocked"],
         "conflicts": [shown(path) for path in pull["conflicts"]],
         "approvals": pull["approvals"],
-        "checks": [check | {"name": shown(check["name"])} for check in pull["checks"]],
+        "checks": [
+            check | {"name": shown(check["name"]), "href": run_href(here, links, check["name"])}
+            for check in pull["checks"]
+        ],
         "commits": [
             {
                 "short": commit["commit"][:7],
@@ -223,6 +227,15 @@ def show(here, request, refused=(200, None), comment="", review="", verdict=""):
         "comment": again(comment), "review": again(review),
         "verdicts": [(name, name == verdict) for name in VERDICTS],
     }
+
+
+def run_href(here, links, check):
+    """The page of the job that wrote this check, or of its run if the file couldn't be used;
+    None for a check from outside."""
+    if check not in links:
+        return None
+    number, job = links[check]
+    return f"{here.base}/runs/{number}" + (f"/{job}" if job else "")
 
 
 def talk(page, head, comments, reviews):

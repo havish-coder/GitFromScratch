@@ -1,0 +1,28 @@
+{% extends "repo.html" %}
+{% block title %}Actions of {{ repo.owner }}/{{ repo.name }}{% endblock %}
+{% block main %}
+<div class="bar heading">
+  <h1>Actions</h1>
+  {% if new_url %}<a class="button" href="{{ new_url }}">Run a workflow</a>{% endif %}
+</div>
+{% if nobody %}{% include "no_runner.html" %}{% endif %}
+{% if rows %}
+<ul class="list">
+  {% for row in rows %}
+  <li class="row">
+    <div class="grow">
+      <a class="row-title name" href="{{ row.href }}">{{ row.title }}</a>
+      <div class="muted">#{{ row.number }} &middot; {{ row.trigger }} on <span class="name">{{ row.branch }}</span> at <span class="hash">{{ row.short }}</span> &middot; by {{ row.by }}, {{ row.created }}{% if row.took %} &middot; took {{ row.took }}{% endif %}</div>
+    </div>
+    <span class="badge run-{{ row.state }}">{{ row.state }}</span>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="muted">There are no runs here.</p>
+{% endif %}
+<p class="pager muted">
+  {% if newest %}<a href="{{ newest }}">Newest</a>{% endif %}
+  {% if older %}<a href="{{ older }}">Older runs</a>{% endif %}
+</p>
+{% endblock %}

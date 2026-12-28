@@ -333,7 +333,7 @@ def test_a_binary_and_an_odd_name_in_the_changes(team):
 
 
 def test_hostile_texts_are_only_texts(team):
-    bad = "<zq onzq=1>{{ 7*7 }}\u202e"
+    bad = "<zq onzq=1>{{ 99991*7 }}\u202e"
     team.branch("story-a", WORK, message=bad)
     team.open(title=bad, body=bad + "\n</textarea><script>")
     head = team.show()["head"]
@@ -343,8 +343,8 @@ def test_hostile_texts_are_only_texts(team):
     team.protect(0, ["<zq>"])
     for path in [ONE, ONE + "/changes", SHOP + "/pulls"]:
         text = words(page(team, "ada", path))
-        assert "49" not in text.replace(head, "") or path != SHOP + "/pulls"
-        assert "\u202e" not in text and "<zq onzq=1>{{ 7*7 }}\\u202e" in text
+        assert "699937" not in text
+        assert "\u202e" not in text and "<zq onzq=1>{{ 99991*7 }}\\u202e" in text
     page(team, "ada", SHOP + "/rules")
 
 

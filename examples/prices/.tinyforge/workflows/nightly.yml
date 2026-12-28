@@ -1,0 +1,16 @@
+name: Nightly
+on:
+  schedule:
+    - cron: "0 2 * * *"  # 02:00 UTC
+  workflow_dispatch:
+jobs:
+  data:
+    image: tinyforge/job
+    steps:
+      - run: pytest -q tests/test_data.py
+  train:
+    image: tinyforge/job
+    needs: data
+    steps:
+      - run: python -m prices.report
+      - run: pytest -q tests/test_model.py

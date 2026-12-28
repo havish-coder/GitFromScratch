@@ -656,3 +656,44 @@ def test_a_limit_stops_the_search_but_changes_no_answer_below_it():
     with pytest.raises(diff.TooDifferent):
         diff.compare(old, new, limit=edits - 1)
     assert diff.unified(b"".join(old), b"".join(new), edits) == diff.unified(b"".join(old), b"".join(new))
+
+
+# --- the budget of work -----------------------------------------------------------------
+
+# Two deletions: the search looks at 1, 2 and then 3 diagonals, and the last one of the
+# third round is the corner, so there are 6 however a round is counted.
+SIX_OLD, SIX_NEW = [b"a\n", b"b\n", b"a\n", b"b\n"], [b"b\n", b"a\n"]
+
+
+def test_work_counts_the_diagonals():
+    diff = tgit_diff()
+    work = diff.Work(10)
+    diff.compare(SIX_OLD, SIX_NEW, work=work)
+    assert work.left == 4
+    diff.compare(SIX_OLD, SIX_NEW, work=diff.Work(6))  # just enough
+    with pytest.raises(diff.TooDifferent):
+        diff.compare(SIX_OLD, SIX_NEW, work=diff.Work(5))
+
+
+def test_compares_share_their_work():
+    diff = tgit_diff()
+    work = diff.Work(11)
+    diff.compare(SIX_OLD, SIX_NEW, work=work)
+    with pytest.raises(diff.TooDifferent):
+        diff.compare(SIX_OLD, SIX_NEW, work=work)
+    assert work.left >= 0
+
+
+def test_work_that_is_enough_changes_no_answer():
+    diff = tgit_diff()
+    rng = random.Random(3)
+    old, new = [[b"%d\n" % rng.randrange(8) for _ in range(200)] for _ in range(2)]
+    assert diff.compare(old, new, work=diff.Work(10**9)) == diff.compare(old, new)
+
+
+def test_lines_that_only_one_side_has_cost_no_work():
+    diff = tgit_diff()
+    old = [b"old %d\n" % n for n in range(500)]
+    new = [b"new %d\n" % n for n in range(500)]
+    work = diff.Work(0)
+    assert diff.compare(old, new, work=work) == diff.compare(old, new) and work.left == 0
