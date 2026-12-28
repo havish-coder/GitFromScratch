@@ -68,13 +68,39 @@ jobs:
         if: failure()
         run: Get-Content "$env:RUNNER_TEMP\pg.log" -Tail 50 -ErrorAction SilentlyContinue
 
+  # The Windows machines have no Linux containers, so the tests of the runner's containers skip
+  # there. Here a missing Docker or image is a failure, not a skip.
+  docker:
+    name: docker
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TINYFORGE_NEED_DOCKER: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Install the project
+        run: python -m pip install --quiet -e ".[dev,server]"
+
+      - name: Get the image that the tests use
+        run: docker pull --quiet python:3.13-slim
+
+      - name: Run the tests
+        run: python -m pytest -q -rs --durations=5 tests/test_runner_docker.py
+
   # One name to require in the branch protection of main, however many parts there are.
   all:
     name: all tests
-    needs: part
+    needs: [part, docker]
     if: always()  # otherwise it is skipped after a failure, and GitHub counts skipped as passed
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Every part must have passed
-        run: test "${{ needs.part.result }}" = success
+        run: test "${{ needs.part.result }} ${{ needs.docker.result }}" = "success success"
