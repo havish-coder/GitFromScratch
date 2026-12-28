@@ -14,7 +14,7 @@ Status: ⬜ not started · 🔨 in progress · ✅ done (grill passed)
 | M5 | Forge server (FastAPI + PostgreSQL) + clone/fetch/push, loose-object protocol | 🔨 built and checked against real Git and a real PostgreSQL; M5 grill pending |
 | M5b | Packfiles and delta compression (moved into v1 by ADR-004) | ⬜ |
 | M6 | Web pages (member 1: sign in, files, history, commits) and pull requests (member 2: server, merge, protection, pages) | 🔨 built and merged into main (pull requests #1 to #5, plus CI on GitHub); M6 grill pending |
-| M7 | Workflow engine: YAML subset (ADR-005), triggers, queue, Docker runner, logs, status checks | 🔨 in progress (member 1); contract `docs/contracts/m7.md` being written, decisions ADR-018 and ADR-019 |
+| M7 | Workflow engine: YAML subset (ADR-005), triggers, queue, Docker runner, logs, status checks | 🔨 built (contract `docs/contracts/m7.md`, ADR-018, ADR-019, note 14) and played in the browser with real Docker; M7 grill pending |
 | M8 | CD: image build, environments (ADR-006), promotion, approval gate, rollback, smoke tests | ⬜ |
 | M9 | Stretch: webhooks, secrets, artifacts, squash merge, issues, UI polish | ⬜ |
 

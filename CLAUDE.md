@@ -32,7 +32,7 @@ Finding and reading files goes to Haiku agents (`search`, `grep`, `docs`); the m
 
 ## Current milestone
 
-**M7: workflow engine (member 1).** Contract `docs/contracts/m7.md` (being written), decisions ADR-018 and ADR-019. M6 is done and merged into main: web pages (ADR-017, `docs/contracts/m6-web.md`) and pull requests (ADR-031, `docs/contracts/m6.md`), plus CI on GitHub (ADR-030). The M2 to M6 grills are still owed, and the M0 and M1 grills ended early at the user's request; their revisit items are in `docs/PROGRESS.md`. See `docs/PROGRESS.md` for status and `docs/DECISIONS.md` for every design decision (ADRs).
+**M7: workflow engine (member 1).** Contract `docs/contracts/m7.md`, decisions ADR-018 and ADR-019. M6 is done and merged into main: web pages (ADR-017, `docs/contracts/m6-web.md`) and pull requests (ADR-031, `docs/contracts/m6.md`), plus CI on GitHub (ADR-030). The M2 to M6 grills are still owed, and the M0 and M1 grills ended early at the user's request; their revisit items are in `docs/PROGRESS.md`. See `docs/PROGRESS.md` for status and `docs/DECISIONS.md` for every design decision (ADRs).
 
 ## Stack (ADR-001)
 

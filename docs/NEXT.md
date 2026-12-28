@@ -4,7 +4,7 @@ Updated 2026-12-28. M6 is merged into main (pull requests #1 to #5). The pull re
 
 ## Member 1: M7, the workflow engine
 
-- Contract `docs/contracts/m7.md` (being written), decisions ADR-018 and ADR-019.
+- Contract `docs/contracts/m7.md`, decisions ADR-018 and ADR-019.
 - Owed: learning note 13, and the grills for M2 to M6.
 - For new pages: a name from a repo gets the class `name` (its spaces stay visible), and a page that lists things has a limit and says how much it leaves out.
 
