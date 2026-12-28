@@ -220,3 +220,17 @@ def test_the_server_settles_before_it_serves(tmp_path, monkeypatch, db_settings)
     monkeypatch.setattr(start.uvicorn, "run", lambda *a, **k: order.append("serve"))
     start.serve(tmp_path / "data", 8000)
     assert order == ["clean up", "settle", "serve"]
+
+
+@pytest.mark.parametrize("missing", ["HEAD", "refs/heads"])
+def test_a_half_made_repo_does_not_stop_the_others(team, head, caplog, monkeypatch, missing):
+    """The computer may die in the middle of `Storage.create`: the server must still start."""
+    made = lost_finish(team, head)
+    storage = team.server.storage
+    storage.create(999_999)
+    part = storage.folder(999_999) / missing
+    part.unlink() if part.is_file() else part.rmdir()
+    monkeypatch.setattr(storage, "ids", lambda: [999_999, team.shop.id])  # the broken one first
+    pulls.settle_all(team.pool, storage)
+    assert (row(team).state, row(team).made) == ("merged", made)
+    assert "999999" in caplog.text

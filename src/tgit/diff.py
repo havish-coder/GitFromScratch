@@ -30,6 +30,15 @@ class TooDifferent(Exception):
     """The two texts differ in more places than the caller allows."""
 
 
+class Work:
+    """How many diagonals searches may still look at. Its time grows with the square of the
+    edits, so this, not a limit on edits, bounds the time. `left` never goes below 0.
+    """
+
+    def __init__(self, steps):
+        self.left = steps
+
+
 def is_binary(data):
     return b"\0" in data[:BINARY_WINDOW]
 
@@ -37,14 +46,16 @@ def is_binary(data):
 # --- the edit script -----------------------------------------------------------
 
 
-def compare(old, new, limit=None):
+def compare(old, new, limit=None, work=None):
     """The shortest edit script as [(mark, line)], mark b" ", b"-" or b"+" (see _kept for
     very different files).
 
     Within one change, all "-" lines come before all "+" lines. With a `limit`, TooDifferent
-    is raised once the search has made more edits than that, so its time is bounded.
+    is raised once the search has made more edits than that. With a `work` (a Work, which
+    several compares may share), it is raised before the search looks at more diagonals
+    than are left: that bounds its time.
     """
-    deleted, inserted = _changed(old, new, limit)
+    deleted, inserted = _changed(old, new, limit, work)
     # In this order, as Git: the old file beside the new one as searched, then the new file
     # beside the finished old one.
     deleted = _slide(old, deleted, inserted)
@@ -65,7 +76,7 @@ def compare(old, new, limit=None):
     return script
 
 
-def _changed(old, new, limit):
+def _changed(old, new, limit, work):
     """Two lists of flags: is line i of old deleted, is line j of new inserted?
 
     Before the search, what needs no searching is taken away. None of it can make the
@@ -91,12 +102,12 @@ def _changed(old, new, limit):
     # Every line between the common start and end is changed, unless the search keeps it.
     deleted = [start <= i < len(old) - end for i in range(len(old))]
     inserted = [start <= j < len(new) - end for j in range(len(new))]
-    for x, y in _kept([a[i] for i in from_a], [b[j] for j in from_b], limit):
+    for x, y in _kept([a[i] for i in from_a], [b[j] for j in from_b], limit, work):
         deleted[start + from_a[x]] = inserted[start + from_b[y]] = False
     return deleted, inserted
 
 
-def _kept(a, b, limit):
+def _kept(a, b, limit, work):
     """The pairs (x, y), a[x] == b[y], that the script keeps.
 
     One search is enough for up to MAX_EDITS edits. After that, what it found is taken and
@@ -104,9 +115,10 @@ def _kept(a, b, limit):
     it can be many times longer if a block of more than MAX_EDITS lines has moved.
     """
     pairs = []
+    budget = () if work is None else (work,)  # without one, _search(a, b) as ever
     x = y = edits = 0
     while x < len(a) and y < len(b):
-        steps, more_x, more_y = _search(a[x:], b[y:])
+        steps, more_x, more_y = _search(a[x:], b[y:], *budget)
         edits += len(steps)
         if limit is not None and edits > limit:
             raise TooDifferent
@@ -115,7 +127,7 @@ def _kept(a, b, limit):
     return pairs
 
 
-def _search(a, b):
+def _search(a, b, work=None):
     """Look for the path to the corner (len(a), len(b)) with the fewest edits.
 
     Returns (steps, x, y): (x, y) is where it ends, and item d of `steps` says how far
@@ -129,6 +141,9 @@ def _search(a, b):
 
     O((len(a) + len(b)) * d) time and O(d * d) memory for an answer of d edits. If it takes
     more than MAX_EDITS, (x, y) is the point nearest to the corner so far.
+
+    With a `work`, each round first takes its number of diagonals from it, or raises
+    TooDifferent if not that many are left.
     """
     n, m = len(a), len(b)
     far = {1: 0}  # far[k] is that x; this entry makes the path with 0 edits start at x = 0
@@ -139,6 +154,11 @@ def _search(a, b):
         # that round nothing further can be found there (at the bottom, the same with b).
         low = -d + 2 * max(0, d - m)
         high = d - 2 * max(0, d - n)
+        if work is not None:
+            diagonals = (high - low) // 2 + 1
+            if diagonals > work.left:
+                raise TooDifferent
+            work.left -= diagonals
         for k in range(low, high + 1, 2):
             if k == -d or (k != d and far[k - 1] < far[k + 1]):
                 x = far[k + 1]  # from the diagonal above: insert a line of b

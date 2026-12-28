@@ -25,7 +25,7 @@ from forge.protection import Protection, blocked, counting
 from forge.storage import MAX_BRANCH, Rejected
 from forge.web_read import blob_size, reaches
 from tgit import refs, transfer
-from tgit.diff import TooDifferent, is_binary, split_lines
+from tgit.diff import TooDifferent, Work, is_binary, split_lines
 from tgit.diff import compare as compare_lines
 from tgit.history import commit_content, merge_bases, read_commit, subject, walk
 from tgit.merge import merge_files
@@ -45,7 +45,8 @@ MAX_TEXT = 64 * 1024  # bytes of a body
 MAX_DIFF_LINES = 20_000  # changed lines of a diff, in files that both sides have
 # Both are for the files that both sides changed, together.
 MAX_MERGE = 20 * 1024 * 1024  # bytes of their three versions; of a diff, of all versions
-MAX_CHANGED = 4000  # lines out and in, on both sides: the time of a merge grows with them
+MAX_CHANGED = 4000  # lines out and in, on both sides
+MAX_WORK = 2_000_000  # steps of the line search, all files together: this bounds its time
 
 # base: the merge base, or None if there is none or more than one
 Comparison = namedtuple("Comparison", "merge conflicts ahead behind base")
@@ -150,12 +151,13 @@ def _contents(repo, files):
 def _too_different(pairs, left):
     """Whether these (old, new) contents together have more than `left` changed lines.
 
-    Without this, a file of 28 kB with many repeated lines keeps the server busy for 39
-    seconds, and a larger one far longer. A search that has gone on for too long gives up.
+    Also when finding that out takes more than MAX_WORK steps: many repeated lines make the
+    search slow long before the lines are too many. All pairs share those steps.
     """
+    work = Work(MAX_WORK)
     for old, new in pairs:
         try:
-            script = compare_lines(split_lines(old), split_lines(new), left)
+            script = compare_lines(split_lines(old), split_lines(new), left, work)
         except TooDifferent:
             return True
         left -= sum(mark != b" " for mark, _ in script)
@@ -475,7 +477,8 @@ def merge_pull(pool, storage, user, owner, name, *, number, head):
         main, now = tips.get(main_name), tips.get(pull.source)
         if pull.state != "open":
             raise Rejected("not open")
-        if now not in (None, head):
+        # A gone source leaves `head` unchecked, and only a hash may reach the database.
+        if now not in (None, head) or not re.fullmatch(refs.FULL_HASH, head):
             raise Rejected("head moved")
         comparison = _comparison(folder, main, now)
         with pool.connection() as conn:
@@ -610,7 +613,7 @@ def settle_all(pool, storage):
             tip = refs.branches(folder).get(refs.read_head(folder)[0])
             with pool.connection() as conn:
                 settle(conn, folder, repo_id, tip)
-        except TgitError as error:  # one damaged repo must not keep all others offline
+        except (TgitError, OSError) as error:  # one bad repo must not keep the others offline
             log.error("repo %s: its pull requests are not settled: %s", repo_id, error)
 
 
