@@ -1,6 +1,6 @@
 # Next
 
-Updated 2026-12-28. M6 and M7 are merged into main (pull requests #1 to #8). The pull request rules are in `docs/contracts/m6.md`, the page rules in `docs/contracts/m6-web.md`.
+Updated 2026-12-30. M6 and M7 are merged into main (pull requests #1 to #8). The pull request rules are in `docs/contracts/m6.md`, the page rules in `docs/contracts/m6-web.md`.
 
 ## Member 1: M7, the workflow engine (built and merged)
 
@@ -22,7 +22,7 @@ The rules are in `docs/contracts/m8.md`, the reasons in ADR-006 and ADR-032.
 ### Steps
 
 1. Done: the Linux job on GitHub for the Docker tests of M7, which member 1 left to us.
-2. Done: contract `docs/contracts/m8.md`, ADR-006 and ADR-032. **Member 1, please read sections 2 and 8.**
+2. Done: contract `docs/contracts/m8.md`, ADR-006 and ADR-032. Reviewed by member 1 on 2026-12-30, and changed after it (section 11).
 3. Reading `deploy.yml`, and the tables: releases, environments, deployments.
 4. The rules: green commit to release, the order of the environments, approval, rollback, a newer release replacing one that waits.
 5. The routes for the deployer, and its token.
