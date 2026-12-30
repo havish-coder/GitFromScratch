@@ -9,12 +9,12 @@ import functools
 import heapq
 import itertools
 import re
-import zlib
 from collections import namedtuple
 
 from tgit.diff import TooDifferent, is_binary, split_lines, unified
 from tgit.history import read_commit, topological, walk
-from tgit.objects import FOLDER_MODE, HEADER, parse_tree, read_blob, read_object
+from tgit.objects import FOLDER_MODE, has, parse_tree, read_blob, read_object
+from tgit.objects import size as object_size
 from tgit.refs import FULL_HASH, branches, read_head
 from tgit.repo import TgitError
 from tgit.worktree import MAX_FILES, MAX_PATHS
@@ -65,7 +65,7 @@ def find(repo, at):
 def reaches(repo, oid):
     """Whether a branch reaches commit `oid`. A walk from all tips that stops when it is
     found, so a commit that isn't there costs the whole history."""
-    if not re.fullmatch(FULL_HASH, oid) or not (repo / "objects" / oid[:2] / oid[2:]).is_file():
+    if not re.fullmatch(FULL_HASH, oid) or not has(repo, oid):
         return False
     return any(found == oid for found, _ in walk(repo, *branches(repo).values()))
 
@@ -184,22 +184,10 @@ def last_changes(repo, commit, entries):
 
 def blob_size(repo, oid):
     """The size of blob `oid` as its header says, unpacking only the first bytes."""
-    if not re.fullmatch(FULL_HASH, oid):  # checked before a path is built from it
-        raise TgitError(f"not a valid object name: {oid}")
-    stream, head = zlib.decompressobj(), b""
-    try:
-        with open(repo / "objects" / oid[:2] / oid[2:], "rb") as f:
-            while b"\0" not in head and len(head) < 64:
-                chunk = stream.unconsumed_tail or f.read(512)
-                if not chunk:
-                    break
-                head += stream.decompress(chunk, 64 - len(head))
-    except (OSError, zlib.error) as e:
-        raise TgitError(f"missing or corrupt object {oid}") from e
-    header = HEADER.match(head)
-    if not header or header[1] != b"blob":
+    kind, length = object_size(repo, oid)
+    if kind != "blob":
         raise TgitError(f"{oid} is not a blob")
-    return int(header[2])
+    return length
 
 
 def read_file(repo, oid):

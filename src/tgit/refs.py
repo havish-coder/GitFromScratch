@@ -11,7 +11,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from tgit.objects import require
+from tgit.objects import require, starting_with
 from tgit.repo import (
     Busy,
     TgitError,
@@ -313,20 +313,9 @@ def full_ref(repo, text):
     return found and found[0]
 
 
-def _objects_starting(repo, prefix):
-    """Names of the stored objects that begin with `prefix` (at least 2 hex digits)."""
-    folder = repo / "objects" / prefix[:2]
-    names = os.listdir(folder) if folder.is_dir() else []
-    return [
-        prefix[:2] + name
-        for name in names
-        if re.fullmatch("[0-9a-f]{38}", name) and name.startswith(prefix[2:])
-    ]
-
-
 def short_hash(repo, oid):
     """The first 7 digits, or as many more as it takes to match no other object."""
-    others = [other for other in _objects_starting(repo, oid[:2]) if other != oid]
+    others = [other for other in starting_with(repo, oid[:2]) if other != oid]
     length = 7
     while any(other.startswith(oid[:length]) for other in others):
         length += 1
@@ -343,7 +332,7 @@ def resolve(repo, text):
     else:
         ref = _find_ref(repo, text)
         is_hex = re.fullmatch("[0-9a-fA-F]{4,40}", text)
-        found = _objects_starting(repo, text.lower()) if is_hex else []
+        found = starting_with(repo, text.lower()) if is_hex else []
         if ref and not (len(text) == 40 and found):  # a full hash wins
             found.append(ref[1])
         if not found:

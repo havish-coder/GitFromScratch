@@ -1,6 +1,7 @@
 """The object store: blobs, trees and commits, byte-compatible with Git.
 
 An object's name is the SHA-1 of b"<type> <size>\\0<content>". `repo` is the path of .tgit.
+It is stored loose, as a file of its own, or in a pack, and nothing outside tells which.
 """
 
 import hashlib
@@ -9,11 +10,13 @@ import re
 import tempfile
 import zlib
 
+from tgit import packfile
 from tgit.repo import TgitError, read_file, retried
 
 HEADER = re.compile(rb"(blob|tree|commit|tag) (0|[1-9][0-9]*)\x00")
 FOLDER_MODE = b"40000"  # stored without a leading zero; fsck complains otherwise
 FILE_MODE = b"100644"
+LOOKS = 5  # times the pack folder is read again while packs vanish under the reader
 
 
 def _with_header(kind, data):
@@ -31,6 +34,98 @@ def _object_path(repo, oid):
     return repo / "objects" / oid[:2] / oid[2:]
 
 
+# --- where an object is ----------------------------------------------------------
+
+
+def _find(repo, oid, from_pack, from_loose):
+    """The one order of looking: the packs read before, the loose file, then the packs as
+    they are now. None if it is nowhere.
+
+    A gc puts its pack in place before it deletes anything, so an object that is stored
+    can't slip through, whenever the gc runs. from_loose(path) gives None if there is no file.
+    """
+    path = _object_path(repo, oid)
+    for pack in packfile.known(repo):
+        if pack.find(oid) is not None:
+            try:
+                return from_pack(pack)
+            except packfile.Vanished:
+                pass
+    result = from_loose(path)
+    if result is not None:
+        return result
+    for _ in range(LOOKS):
+        vanished = False
+        for pack in packfile.look_again(repo):
+            if pack.find(oid) is not None:
+                try:
+                    return from_pack(pack)
+                except packfile.Vanished:
+                    vanished = True
+        if not vanished:
+            return None
+    raise TgitError(f"the packs keep vanishing while looking for {oid}")
+
+
+def has(repo, oid):
+    """Whether the object is stored, without reading it."""
+
+    def packed(pack):
+        if not os.path.exists(pack.path):  # its index is from memory: is it still true?
+            raise packfile.Vanished(pack.path)
+        return True
+
+    return _find(repo, oid, packed, lambda path: os.path.isfile(path) or None) is not None
+
+
+def size(repo, oid):
+    """(kind, size of the content), unpacking only the beginning. Nothing is verified."""
+    found = _find(repo, oid, lambda pack: pack.size(oid), lambda path: _loose_size(path, oid))
+    if found is None:
+        raise TgitError(f"object not found: {oid}")
+    return found
+
+
+def _loose_size(path, oid):
+    stream, head = zlib.decompressobj(), b""
+    if not os.path.isfile(path):
+        return None
+    try:
+        with retried(lambda: open(path, "rb"), path) as f:
+            while b"\0" not in head and len(head) < 64:
+                chunk = stream.unconsumed_tail or f.read(512)
+                if not chunk:
+                    break
+                head += stream.decompress(chunk, 64 - len(head))
+    except FileNotFoundError:
+        return None
+    except zlib.error as e:
+        raise TgitError(f"corrupt object {oid}: {e}") from e
+    header = HEADER.match(head)
+    if not header:
+        raise TgitError(f"corrupt object {oid}: bad header")
+    return header[1].decode(), int(header[2])
+
+
+def starting_with(repo, prefix):
+    """All stored names that begin with `prefix` (2 to 40 hex digits), sorted."""
+    if not re.fullmatch("[0-9a-f]{2,40}", prefix):
+        raise TgitError(f"not a valid object name: {prefix}")
+    # Loose first: what a gc takes away meanwhile is in its pack by the time of look_again.
+    try:
+        names = os.listdir(repo / "objects" / prefix[:2])
+    except (FileNotFoundError, NotADirectoryError):
+        names = []
+    found = {
+        prefix[:2] + name
+        for name in names
+        if re.fullmatch("[0-9a-f]{38}", name) and name.startswith(prefix[2:])
+    }
+    for pack in packfile.look_again(repo):
+        found.update(pack.starting_with(prefix))
+    return sorted(found)
+
+
 def write_object(repo, kind, data):
     """Store an object and return its name.
 
@@ -39,9 +134,9 @@ def write_object(repo, kind, data):
     stores the same object at the same moment, either copy may win: both are right.
     """
     oid = hash_object(kind, data)
-    path = _object_path(repo, oid)
-    if path.exists():
+    if has(repo, oid):
         return oid
+    path = _object_path(repo, oid)
     path.parent.mkdir(exist_ok=True)
     handle, temp = tempfile.mkstemp(prefix="tmp_obj_", dir=path.parent)
 
@@ -65,14 +160,30 @@ def write_object(repo, kind, data):
 
 
 def read_object(repo, oid):
-    """Return (kind, data), only if the file is exactly one zlib stream, and header, size
-    and hash all agree with the name."""
-    path = _object_path(repo, oid)
-    if not path.is_file():
+    """Return (kind, data), only if it has the hash that is its name, wherever it is stored."""
+
+    def packed(pack):
+        kind, data = pack.read(oid)
+        if hash_object(kind, data) != oid:
+            raise TgitError(f"corrupt object {oid}: hash mismatch in {pack.path}")
+        return kind, data
+
+    found = _find(repo, oid, packed, lambda path: _read_loose(path, oid))
+    if found is None:
         raise TgitError(f"object not found: {oid}")
+    return found
+
+
+def _read_loose(path, oid):
+    """(kind, data) of a loose file, only if it is exactly one zlib stream, and header, size
+    and hash all agree with the name. None if there is no file."""
+    if not os.path.isfile(path):
+        return None
     stream = zlib.decompressobj()
     try:
         raw = stream.decompress(read_file(path))
+    except FileNotFoundError:  # a gc took it just now: it is in a pack
+        return None
     except zlib.error as e:
         raise TgitError(f"corrupt object {oid}: {e}") from e
     if not stream.eof:  # decompressobj does not raise for a file cut short
