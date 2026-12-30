@@ -97,8 +97,8 @@ def test_start_is_one_line_of_at_most_1000_characters():
 def test_ports():
     for good in (1024, 8000, 65535):
         assert read(doc(port=good))["port"] == good
-    for bad in (0, 80, 1023, 65536, 99999, -8000, "8000.0", "0x1F90", "08000", "٨٠٠٠", "8e3",
-                "9" * 5000):
+    for bad in (0, 80, 1023, 65536, 99999, -8000, "8000.0", "0x1F90", "08000", "٨٠٠٠",
+                "8e3", "9" * 5000):
         assert refused(doc(port=bad)).startswith("port: ")
 
 

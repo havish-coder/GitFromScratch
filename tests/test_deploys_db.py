@@ -3,6 +3,8 @@
 What must hold even if our own code is wrong is refused by the database itself.
 """
 
+from datetime import timedelta
+
 import psycopg
 import pytest
 
@@ -59,17 +61,26 @@ FOREIGN, MISSING = psycopg.errors.ForeignKeyViolation, psycopg.errors.NotNullVio
 
 
 @pytest.mark.parametrize("stage", ["build", "dev", "qa", "uat", "prod"])
-def test_one_running_and_one_pending_for_each_stage(world, stage):
+def test_one_running_and_one_queued_for_each_stage(world, stage):
     world.deploy(stage, "running")
     world.deploy(stage, "queued")
     world.refuses(UNIQUE, world.deploy, stage, "running")
     world.refuses(UNIQUE, world.deploy, stage, "queued")
 
 
-def test_waiting_and_queued_share_the_one_place(world):
+def test_a_release_that_waits_does_not_block_a_rollback(world):
     world.deploy("prod", "waiting")
-    world.refuses(UNIQUE, world.deploy, "prod", "queued")
+    world.deploy("prod", "queued", kind="rollback")
+    world.deploy("prod", "running")
     world.refuses(UNIQUE, world.deploy, "prod", "waiting")
+    world.refuses(UNIQUE, world.deploy, "prod", "queued")
+
+
+def test_a_log_may_hold_any_byte(world):
+    data = bytes(range(256))
+    made = world.deploy("dev", "failure", log=data)
+    found = world.conn.execute("SELECT log, used FROM deployments WHERE id = %s", (made,))
+    assert found.fetchone() == (data, timedelta(0))
 
 
 def test_finished_ones_and_other_stages_and_repos_do_not_count(world):

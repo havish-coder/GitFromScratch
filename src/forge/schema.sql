@@ -230,7 +230,7 @@ CREATE TABLE IF NOT EXISTS deployers (
 -- A repo has a row once deployment was turned on. The row stays, so its ports stay too.
 CREATE TABLE IF NOT EXISTS targets (
     repo_id   bigint  PRIMARY KEY REFERENCES repos,
-    slot      integer NOT NULL UNIQUE CHECK (slot BETWEEN 0 AND 9),  -- ports 8001 + 10 * slot and up
+    slot      integer NOT NULL UNIQUE CHECK (slot BETWEEN 0 AND 9),  -- ports 8001 + 10 * slot and up, on 127.0.0.2
     is_on     boolean NOT NULL,
     automatic boolean NOT NULL DEFAULT false                         -- prod without an approval
 );
@@ -260,11 +260,12 @@ CREATE TABLE IF NOT EXISTS deployments (
                 ('waiting', 'queued', 'running', 'success', 'failure', 'cancelled')),
     user_id     bigint      REFERENCES users,  -- who approved it or asked for it, else null
     reason      text,                          -- why it failed or was cancelled, in words
-    log         text        NOT NULL DEFAULT '',
+    log         bytea       NOT NULL DEFAULT '',   -- a program's output may hold any byte
     tries       integer     NOT NULL DEFAULT 0,
     deployer_id bigint      REFERENCES deployers,
     key_hash    text,
     alive       timestamptz,
+    used        interval    NOT NULL DEFAULT '0',  -- running time of this try, without gaps
     created     timestamptz NOT NULL DEFAULT now(),
     started     timestamptz,
     ended       timestamptz,
@@ -275,5 +276,8 @@ CREATE TABLE IF NOT EXISTS deployments (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS deployments_running ON deployments (repo_id, stage)
     WHERE state = 'running';
-CREATE UNIQUE INDEX IF NOT EXISTS deployments_pending ON deployments (repo_id, stage)
-    WHERE state IN ('waiting', 'queued');
+CREATE UNIQUE INDEX IF NOT EXISTS deployments_queued ON deployments (repo_id, stage)
+    WHERE state = 'queued';
+-- Apart from the queued ones: a release that waits for an approval must not block a rollback.
+CREATE UNIQUE INDEX IF NOT EXISTS deployments_waiting ON deployments (repo_id, stage)
+    WHERE state = 'waiting';

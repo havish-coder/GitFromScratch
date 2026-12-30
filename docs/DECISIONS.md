@@ -112,7 +112,7 @@ jobs:
 
 **Decision.**
 1. One app container for each environment, all from the *same* image, named by its hash. Configuration comes in as environment variables.
-2. Ports 8001 to 8004 on 127.0.0.1 for the first repo, the next ten for the second, and so on.
+2. Ports 8001 to 8004 on 127.0.0.2 for the first repo, the next ten for the second, and so on. Not 127.0.0.1: a browser sends the Forge login to every port of that address (found by member 1).
 3. Prod waits for the approval of an admin (continuous **delivery**). A switch for each repo makes it automatic (continuous **deployment**).
 
 **Why.** Building again for each environment could give something else than what was tested. The hash makes "the same image" a fact, where a tag can be moved.
@@ -502,6 +502,7 @@ Skipped as a separate step at the user's request. Depth is calibrated during eac
 **Why.**
 - Choice 1: the runner executes what anybody pushed. Whoever breaks out of a job should not find the rights to change prod.
 - Choice 4: in our trial, an app on a normal Docker network reached both databases of this computer. On the closed network it reached nothing. Switching through the file lost none of 2,071 requests; moving a network name left 4 of 355 without an answer.
+- Choice 3: a release that waits for an approval never blocks a rollback, because going back is what has to work when something is wrong.
 - Choice 5: a Dockerfile can name any image and run anything during the build.
 
 **Trade-off.**
