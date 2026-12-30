@@ -27,7 +27,7 @@ The rules are in `docs/contracts/m8.md`, the reasons in ADR-006 and ADR-032.
 4. Done: the rules: green commit to release, the order of the environments, approval, rollback, a newer release replacing one that waits.
 5. Done: the routes for the deployer, and its token.
 6. Done: the deployer: build, start, smoke test, switch, back again, clean up old images.
-7. The demo: `examples/prices` gets `/predict` and `/health`, with the standard library only.
+7. Done: the demo: `examples/prices` gets `/predict` and `/health`, with the standard library only.
 8. The pages: tab "Deployments" with what runs where, Approve, Roll back, and the logs.
 9. The whole story of the brief as a test, with a deliberately broken version and the rollback. Learning note 15.
 
