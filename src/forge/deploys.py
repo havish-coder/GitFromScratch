@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from fastapi import HTTPException
 from psycopg.rows import dict_row
 
-from forge import deploy_file, deploys_db
+from forge import deploy_file, deploys_db, workflow
 from forge.app import RANK, find_access
 from forge.runs import _time
 from tgit import refs
@@ -45,7 +45,18 @@ def candidate(conn, folder, repo_id, commit):
         made = bad
     if made is None:
         return None, "this commit has no .tinyforge/deploy.yml"
-    return made, deploys_db.why_not(conn, repo_id, commit)
+    why = deploys_db.why_not(conn, repo_id, commit)
+    if why is None:  # only now, because reading the files costs more than asking
+        why = deploys_db.why_not(conn, repo_id, commit, _for_main(folder, commit))
+    return made, why
+
+
+def _for_main(folder, commit):
+    """The workflow files that a push of this commit to main starts. A commit that was green on
+    another branch may lack the runs of some: main moves before its event is saved."""
+    main = refs.read_head(folder)[0]
+    return [name for name, made in workflow.read_all(folder, commit).items()
+            if isinstance(made, workflow.BadWorkflow) or workflow.matches(made, "push", main)]
 
 
 # --- for the pages -------------------------------------------------------------------
@@ -122,13 +133,15 @@ def overview(pool, storage, user, owner, name):
             one["reject"] = admin and one["state"] == "waiting"
             one["approve"] = one["reject"] and not deploys_db.not_approve(
                 conn, repo_id, one["id"])
+        tip = _newest(conn, folder, repo_id, commit) if is_on else None
+        coming = tip and not tip["number"] and tip["why"] in (None, deploys_db.GOING)
         return {
             "is_on": is_on, "automatic": automatic, "admin": admin, "places": places,
             "waiting": [one for one in going if one["state"] == "waiting"],
-            "busy": any(one["state"] != "waiting" for one in going),
+            "busy": coming or any(one["state"] != "waiting" for one in going),
             "nobody": any(one["state"] == "queued" for one in going) and not _heard(conn),
             "recent": recent[:LAST], "more": len(recent) > LAST,
-            "newest": _newest(conn, folder, repo_id, commit) if is_on else None,
+            "newest": tip,
         }
 
 

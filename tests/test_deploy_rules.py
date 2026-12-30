@@ -491,6 +491,55 @@ def test_one_that_would_be_queued_gives_way_to_a_queued_rollback(automatic):
     assert automatic.run_all() == ["3 dev", "3 qa", "3 uat", "3 prod"]
 
 
+def test_one_that_would_be_queued_gives_way_to_a_running_rollback(automatic):
+    automatic.deploy(1, 2)
+    automatic.release(3)
+    for _ in range(3):
+        automatic.run()
+    uat = automatic.take()
+    automatic.do("rollback", automatic.repo, "prod", 1, automatic.user)
+    back = automatic.take()
+    automatic.finish(uat)
+    made = automatic.find("prod", number=3)
+    assert (made["state"], made["reason"]) == ("cancelled", "a rollback was asked for")
+    automatic.finish(back)
+    assert automatic.run_all() == [] and automatic.live("prod") == 1
+    automatic.do("again", automatic.repo, made["id"], automatic.user)
+    assert automatic.run_all() == ["3 prod"]
+
+
+def test_a_release_that_arrives_to_wait_waits_beside_a_running_rollback(shop):
+    shop.deploy(1, 2)
+    shop.release(3)
+    for _ in range(3):
+        shop.run()
+    uat = shop.take()
+    shop.do("rollback", shop.repo, "prod", 1, shop.user)
+    back = shop.take()
+    shop.finish(uat)
+    shop.finish(back)
+    assert shop.find("prod", "waiting")["number"] == 3 and shop.live("prod") == 1
+
+
+def test_after_the_rollback_the_next_release_goes_forward_again(automatic):
+    automatic.deploy(1, 2)
+    automatic.do("rollback", automatic.repo, "prod", 1, automatic.user)
+    automatic.run_all()
+    automatic.deploy(3)
+    assert automatic.live("prod") == 3
+
+
+def test_a_rollback_is_handed_out_before_older_work_of_other_repos(shop):
+    shop.deploy(1, 2)
+    others = [shop.add_repo(f"r{n}") for n in range(2)]
+    for repo in others:
+        shop.release(1, repo)
+    shop.do("rollback", shop.repo, "prod", 1, shop.user)
+    taken = [shop.take() for _ in range(3)]
+    assert [t.repo_id for t in taken] == [shop.repo, *others]
+    assert taken[0].stage == "prod"
+
+
 def test_what_can_not_be_rolled_back_to(shop):
     shop.deploy(1, 2)
     shop.release(3)

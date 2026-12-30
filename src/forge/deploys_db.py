@@ -22,6 +22,7 @@ FIRST_PORT = 8001
 KEPT = 5  # releases that each environment can go back to
 TRIES = 3
 OFF = "deployment was turned off"
+GOING = "its workflows are still running"
 
 Taken = namedtuple("Taken", "id key repo_id stage commit config image_id port")
 Release = namedtuple("Release", "id number commit config image_id deployment")
@@ -81,23 +82,26 @@ def _target(conn, repo_id):
 # --- releases ----------------------------------------------------------------------
 
 
-def why_not(conn, repo_id, commit):
+def why_not(conn, repo_id, commit, needed=()):
     """Why the workflows of this commit don't allow a release yet, or None if they do.
 
-    Of each workflow its newest reporting run counts, as for the checks.
+    Of each workflow its newest reporting run counts, as for the checks. `needed` are the files
+    of those that must have one: a run that isn't made yet counts as still running. All in one
+    statement, so a run can't appear between two answers.
     """
     waits, runs, going, bad = conn.execute(
-        "SELECT EXISTS (SELECT 1 FROM events WHERE repo_id = %(repo)s AND commit = %(commit)s),"
+        "SELECT EXISTS (SELECT 1 FROM events WHERE repo_id = %(repo)s AND commit = %(commit)s)"
+        "   OR NOT %(needed)s::text[] <@ coalesce(array_agg(workflow), '{}'),"
         " count(*), count(*) FILTER (WHERE ended IS NULL), count(*) FILTER (WHERE error IS NOT"
         "   NULL OR EXISTS (SELECT 1 FROM jobs WHERE run_id = newest.id AND state IN"
         "   ('failure', 'skipped', 'cancelled')))"
-        " FROM (SELECT DISTINCT ON (workflow) id, ended, error FROM runs"
+        " FROM (SELECT DISTINCT ON (workflow) id, workflow, ended, error FROM runs"
         "   WHERE repo_id = %(repo)s AND commit = %(commit)s AND reports"
         "   ORDER BY workflow, number DESC) newest",
-        {"repo": repo_id, "commit": commit},
+        {"repo": repo_id, "commit": commit, "needed": list(needed)},
     ).fetchone()
     if waits or going:
-        return "its workflows are still running"
+        return GOING
     if bad:
         return "a workflow failed"
     return None if runs else "no workflow ran for it"
@@ -141,12 +145,20 @@ def _newer(conn, repo_id, stage, number):
 
 
 def _queued(conn, repo_id, stage):
-    """The kind of the queued deployment there, or None."""
-    row = conn.execute(
-        "SELECT kind FROM deployments WHERE repo_id = %s AND stage = %s AND state = 'queued'",
+    return conn.execute(
+        "SELECT EXISTS (SELECT 1 FROM deployments"
+        " WHERE repo_id = %s AND stage = %s AND state = 'queued')",
         (repo_id, stage),
-    ).fetchone()
-    return row and row[0]
+    ).fetchone()[0]
+
+
+def _going_back(conn, repo_id, stage):
+    """Whether a rollback is queued or running there."""
+    return conn.execute(
+        "SELECT EXISTS (SELECT 1 FROM deployments WHERE repo_id = %s AND stage = %s"
+        " AND kind = 'rollback' AND state IN ('queued', 'running'))",
+        (repo_id, stage),
+    ).fetchone()[0]
 
 
 def _arrive(conn, repo_id, release_id, number, stage):
@@ -157,7 +169,7 @@ def _arrive(conn, repo_id, release_id, number, stage):
     state, reason = "waiting" if stage == "prod" and not automatic else "queued", None
     if not is_on:
         state, reason = "cancelled", OFF
-    elif state == "queued" and _queued(conn, repo_id, stage) == "rollback":
+    elif state == "queued" and _going_back(conn, repo_id, stage):
         state, reason = "cancelled", "a rollback was asked for"
     else:
         conn.execute(
@@ -182,6 +194,7 @@ def _add(conn, repo_id, release_id, stage, kind, state, user_id, reason=None):
 
 def take(conn, deployer_id):
     """Hand the oldest queued deployment whose stage is free to this deployer, or None.
+    Rollbacks go first, of whichever repo: something is broken there now.
 
     A repo that somebody else has locked just now is passed over: the deployer asks again.
     """
@@ -192,7 +205,8 @@ def take(conn, deployer_id):
         "   WHERE other.repo_id = d.repo_id AND other.stage = d.stage AND other.state = 'running')"
     )
     found = conn.execute(
-        ready + " ORDER BY d.id LIMIT 1 FOR NO KEY UPDATE OF repos SKIP LOCKED").fetchone()
+        ready + " ORDER BY d.kind <> 'rollback', d.id LIMIT 1"
+        " FOR NO KEY UPDATE OF repos SKIP LOCKED").fetchone()
     # Asked again now that the lock is ours: the first answer may be older than the lock.
     if found is None or not conn.execute(ready + " AND d.id = %s", found[:1]).fetchone():
         return None

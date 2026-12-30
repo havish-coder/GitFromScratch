@@ -192,6 +192,29 @@ def test_the_newest_commit_and_why_it_has_no_release_yet(deploys):
     assert "is release 1" in text and "in a moment" not in text
 
 
+def test_the_page_loads_again_while_the_newest_commit_is_on_its_way(deploys):
+    from forge import jobs_db, workflow
+    from test_engine import run_one
+
+    assert "refresh" not in deploys.page().headers  # no deploy.yml
+    commit = newest(deploys)
+    assert deploys.page().headers["refresh"] == "3"  # still running
+    change(deploys.pool, "DELETE FROM events")
+    assert "refresh" not in deploys.page().headers  # no workflow ran
+    made = workflow.read(flow("push"), "ci.yml")
+    tx(deploys.pool, jobs_db.add_run, deploys.repo, "ci.yml", made, "push", "main", commit,
+       deploys.user)
+    assert deploys.page().headers["refresh"] == "3"
+    run_one(deploys.pool)
+    assert "in a moment" in words(deploys.page())
+    assert deploys.page().headers["refresh"] == "3"
+    change(deploys.pool, "UPDATE jobs SET state = 'failure'")
+    assert "refresh" not in deploys.page().headers  # a workflow failed
+    change(deploys.pool, "UPDATE jobs SET state = 'success'")
+    deploys.do("turn", deploys.repo, False, False)
+    assert "refresh" not in deploys.page().headers
+
+
 def test_a_file_that_cannot_be_used_is_explained(deploys):
     from forge import deploy_file
 

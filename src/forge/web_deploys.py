@@ -4,7 +4,8 @@ Invariant: as in web_runs.py, every fact and every change goes through deploys.p
 and what a deploy.yml holds come from strangers and go through `shown`. A form carries the
 number of the deployment it showed, so nobody approves a release they haven't seen.
 
-A page asks the browser to load it again only while something is queued or running.
+A page asks the browser to load it again only while something is queued or running, or
+while the newest commit is on its way to be a release.
 """
 
 from forge import deploys, web_read

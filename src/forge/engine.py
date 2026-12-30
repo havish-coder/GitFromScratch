@@ -105,15 +105,7 @@ class Engine:
     # --- runs --------------------------------------------------------------------
 
     def _read(self, folder, commit):
-        """{file name: its Workflow or BadWorkflow} of a commit."""
-        found = workflow.files(folder, commit)
-        for name, data in found.items():
-            if isinstance(data, bytes):
-                try:
-                    found[name] = workflow.read(data, name)
-                except BadWorkflow as bad:
-                    found[name] = bad
-        return found
+        return workflow.read_all(folder, commit)
 
     def _create(self, conn, repo_id, found, triggers, branch, commit, user_id):
         """One run for each file that matches a trigger. What a bad file's triggers are

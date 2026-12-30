@@ -316,3 +316,15 @@ def files(repo, commit):
         else:
             result[name] = _content(repo, oid)
     return result
+
+
+def read_all(repo, commit):
+    """{file name: its Workflow or BadWorkflow} of a commit."""
+    found = files(repo, commit)
+    for name, data in found.items():
+        if isinstance(data, bytes):
+            try:
+                found[name] = read(data, name)
+            except BadWorkflow as bad:
+                found[name] = bad
+    return found

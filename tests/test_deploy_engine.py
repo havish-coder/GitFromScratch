@@ -99,6 +99,35 @@ def test_every_workflow_has_to_be_green(world):
     assert world.releases() == [head]
 
 
+MAIN_ONLY = {".tinyforge/workflows/main.yml": flow("push", branches=["main"])}
+
+
+def test_a_commit_that_was_green_on_a_branch_waits_for_the_workflows_of_main(world):
+    base = world.push()
+    world.releases()
+    run_one(world.pool)
+    assert world.releases() == [base]
+    head = world.push(base, branch="story", **MAIN_ONLY)
+    world.releases()
+    run_one(world.pool)  # only ci.yml ran: main.yml is not for this branch
+    assert world.shop.push(head, base, "main").status == 200
+    change(world.pool, "DELETE FROM events")  # main has moved, and its event isn't there yet
+    assert world.releases() == [base] and world.why() == "its workflows are still running"
+    world.engine.last_look = None  # finds what the event would have made
+    assert world.releases() == [base] and world.why() == "its workflows are still running"
+    run_one(world.pool)
+    assert world.releases() == [base, head]
+
+
+def test_a_workflow_that_is_not_for_main_is_not_waited_for(world):
+    head = world.push(**{".tinyforge/workflows/other.yml": flow("push", branches=["x"]),
+                         ".tinyforge/workflows/pr.yml": flow("pull_request"),
+                         ".tinyforge/workflows/hand.yml": flow("workflow_dispatch")})
+    world.releases()
+    run_one(world.pool)
+    assert world.why() is None and world.releases() == [head]
+
+
 def test_only_main_and_only_its_newest_commit(world):
     first = world.push()
     world.releases()
