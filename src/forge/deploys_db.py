@@ -329,8 +329,8 @@ def forgive(conn):
 
 
 def _find(conn, repo_id, deployment_id):
-    """(release id, its number, stage, state), read under the repo's lock, or Missing."""
-    _lock(conn, repo_id)
+    """(release id, its number, stage, state), or Missing. Whoever wants to change something
+    holds the repo's lock before asking."""
     row = conn.execute(
         "SELECT d.release_id, r.number, d.stage, d.state FROM deployments d"
         " JOIN releases r ON r.id = d.release_id WHERE d.id = %s AND d.repo_id = %s",
@@ -341,24 +341,40 @@ def _find(conn, repo_id, deployment_id):
     return row
 
 
-def _free(conn, repo_id, stage):
-    """Nothing is running or queued there, and deployment is on. Otherwise Rejected."""
+def stage_of(conn, repo_id, deployment_id):
+    """Never changes, so it can be asked before anything is locked. Missing: no such one."""
+    return _find(conn, repo_id, deployment_id)[2]
+
+
+def not_free(conn, repo_id, stage):
+    """Why nothing can be asked for there now, or None."""
     if not _target(conn, repo_id)[0]:
-        raise Rejected("off")
+        return "off"
     if conn.execute(
         "SELECT 1 FROM deployments WHERE repo_id = %s AND stage = %s"
         " AND state IN ('queued', 'running')",
         (repo_id, stage),
     ).fetchone():
-        raise Rejected("busy")
+        return "busy"
+    return None
+
+
+def not_approve(conn, repo_id, deployment_id):
+    """Why Approve would be refused now, or None."""
+    _, _, stage, state = _find(conn, repo_id, deployment_id)
+    if state != "waiting":
+        return "not waiting"
+    return "busy" if _queued(conn, repo_id, stage) else None
+
+
+def _refuse(reason):
+    if reason:
+        raise Rejected(reason)
 
 
 def approve(conn, repo_id, deployment_id, user_id):
-    _, _, stage, state = _find(conn, repo_id, deployment_id)
-    if state != "waiting":
-        raise Rejected("not waiting")
-    if _queued(conn, repo_id, stage):
-        raise Rejected("busy")
+    _lock(conn, repo_id)
+    _refuse(not_approve(conn, repo_id, deployment_id))
     conn.execute(
         "UPDATE deployments SET state = 'queued', user_id = %s WHERE id = %s",
         (user_id, deployment_id),
@@ -366,26 +382,34 @@ def approve(conn, repo_id, deployment_id, user_id):
 
 
 def reject(conn, repo_id, deployment_id, user_id):
+    _lock(conn, repo_id)
     if _find(conn, repo_id, deployment_id)[3] != "waiting":
         raise Rejected("not waiting")
     name = conn.execute("SELECT name FROM users WHERE id = %s", (user_id,)).fetchone()[0]
     _end(conn, deployment_id, "cancelled", f"rejected by {name}", user_id)
 
 
-def again(conn, repo_id, deployment_id, user_id):
-    """Queue the release of a failed or cancelled deployment for the same stage once more.
-    The new deployment's id."""
+def not_again(conn, repo_id, deployment_id):
+    """Why Try again would be refused now, or None."""
     release_id, number, stage, state = _find(conn, repo_id, deployment_id)
     if state not in ("failure", "cancelled"):
-        raise Rejected("not possible")
+        return "not possible"
     if conn.execute(
         "SELECT 1 FROM deployments WHERE release_id = %s AND stage = %s AND id > %s",
         (release_id, stage, deployment_id),
     ).fetchone():
-        raise Rejected("not the last")
+        return "not the last"
     if _newer(conn, repo_id, stage, number + 1):
-        raise Rejected("newer release")
-    _free(conn, repo_id, stage)
+        return "newer release"
+    return not_free(conn, repo_id, stage)
+
+
+def again(conn, repo_id, deployment_id, user_id):
+    """Queue the release of a failed or cancelled deployment for the same stage once more.
+    The new deployment's id."""
+    _lock(conn, repo_id)
+    _refuse(not_again(conn, repo_id, deployment_id))
+    release_id, _, stage, _ = _find(conn, repo_id, deployment_id)
     return _add(conn, repo_id, release_id, stage, "again", "queued", user_id)
 
 
@@ -394,10 +418,9 @@ def rollback(conn, repo_id, stage, number, user_id):
     if stage not in ENVIRONMENTS:
         raise Missing()
     _lock(conn, repo_id)
-    _free(conn, repo_id, stage)
-    now = live(conn, repo_id, stage)
-    wanted = [r for r in kept(conn, repo_id, stage) if r.number == number]
-    if not wanted or wanted[0].id == now.id:
+    _refuse(not_free(conn, repo_id, stage))
+    wanted = [r for r in earlier(conn, repo_id, stage) if r.number == number]
+    if not wanted:
         raise Rejected("not possible")
     return _add(conn, repo_id, wanted[0].id, stage, "rollback", "queued", user_id)
 
@@ -421,6 +444,12 @@ def kept(conn, repo_id, stage):
 def live(conn, repo_id, stage):
     """The Release that this environment runs, or None."""
     return next(iter(kept(conn, repo_id, stage)), None)
+
+
+def earlier(conn, repo_id, stage):
+    """The Releases that this environment can go back to: all that are kept but the live one,
+    which is the first."""
+    return kept(conn, repo_id, stage)[1:]
 
 
 def images(conn, repo_id):

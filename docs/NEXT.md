@@ -28,10 +28,10 @@ The rules are in `docs/contracts/m8.md`, the reasons in ADR-006 and ADR-032.
 5. Done: the routes for the deployer, and its token.
 6. Done: the deployer: build, start, smoke test, switch, back again, clean up old images.
 7. Done: the demo: `examples/prices` gets `/predict` and `/health`, with the standard library only.
-8. The pages: tab "Deployments" with what runs where, Approve, Roll back, and the logs.
+8. Done: the pages: tab "Deployments" with what runs where, Approve, Reject, Roll back, Try again, and the logs.
 9. The whole story of the brief as a test, with a deliberately broken version and the rollback. Learning note 15.
 
-Two pull requests: steps 1 to 5 (server), then 6 to 9.
+One pull request for steps 3 to 9, once all of it is done.
 
 **Still free:** M5b (packfiles and deltas), clean-up of old tokens and unused objects, the server on Linux and Mac.
 
