@@ -40,9 +40,9 @@ for path in sorted(glob.glob("tests/test_story_*.py")):
 """
 # What the three stories change. A and B want the same line, C another one of the same file.
 LINE = "Running in {stage}, version {commit}.\\nTry /predict?{example}"
-LINE_A = "Running in {stage}, version {commit}.\\nAsk for a price: /predict?{example}"
+LINE_A = "Running in {stage}, version {commit}.\\nAsk me: /predict?{example}"
 LINE_B = "This is {stage}, version {commit}.\\nTry /predict?{example}"
-LINE_AB = "This is {stage}, version {commit}.\\nAsk for a price: /predict?{example}"
+LINE_AB = "This is {stage}, version {commit}.\\nAsk me: /predict?{example}"
 PRICE, PRICE_C = "round(predict(model, house))", "round(predict(model, house), -2)"
 PRICE_E = "round(RATE * predict(model, house), -2)"
 
@@ -194,7 +194,7 @@ class Story:
                  {"commit": head, "verdict": "approve", "body": ""}, 201)
         merged = self.ask(who, "POST", f"/pulls/{number}/merge", {"head": head})["commit"]
         self.world.settle()
-        assert checks(self.world.pool, merged)["ci / test"] == "success"
+        assert set(checks(self.world.pool, merged).values()) == {"success"}
         return merged
 
     def change_main(self, who, reviewer, branch, title, *edits, **added):
@@ -262,12 +262,12 @@ def test_the_whole_story(world, tmp_path):
     ada.save("Start", **demo(world.image))
     ada.tgit("push", "-u", "origin", "main")
     story.ask(ada, "PUT", "/protection", {"protection": {
-        "approvals": 1, "checks": ["ci / test"], "up_to_date": False}}, 204)
+        "approvals": 1, "checks": ["ci / lint", "ci / test"], "up_to_date": False}}, 204)
     bob.clone(), cyd.clone()  # both from the old main
 
     # Story A. The first try has a mistake: CI is red, and that blocks the merge.
     ada.tgit("switch", "-c", "story-a")
-    ada.save("Story A", **{"tests/test_story_a.py": own_test("Ask for a price")})
+    ada.save("Story A", **{"tests/test_story_a.py": own_test("Ask me")})
     number, shown = story.propose(ada, "story-a", "Story A")
     assert set(shown["blocked"]) == {"approvals", "checks"}
     head = ada.edit("Now with the code", (SERVE, LINE, LINE_A))

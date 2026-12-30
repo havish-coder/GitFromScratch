@@ -70,6 +70,7 @@ visitor -> 127.0.0.2:8004 -> gateway    old app        3. switch the gateway
 ## Gotchas
 - **Docker doesn't remove all differences.** Release 5 was the same image everywhere and broke only in prod, because of its settings.
 - **A green check isn't proof.** Release 4 passed CI, because no test ever started the server with that command. Release 6 passed everything.
+- **"Required" and "green" are two things.** On the first run with the real `ruff`, a line of story A was too long. Only `ci / test` was required, so it could be merged. But a release needs *all* workflows green, so nothing was deployed. Now `ci / lint` is required too, and such a mistake stops at the pull request.
 - A tag can be moved to another image. The hash can't, so we deploy by hash.
 - If the smoke test only asked "is something listening?", it would find less. Our `/health` makes a prediction and looks whether the price is plausible. It still doesn't look at the rate, and that is why release 6 got through.
 - A waiting release must not block a rollback. When something is wrong, going back has to work.
