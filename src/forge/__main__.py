@@ -1,5 +1,5 @@
-"""`python -m forge`: start the server. `setup` once before the first start, and `add-runner`
-for each new runner.
+"""`python -m forge`: start the server. `setup` once before the first start, `add-runner`
+for each new runner and `add-deployer` for each new deployer.
 
 Invariant: one data folder has at most one server, so start-up may delete leftover locks.
 """
@@ -17,14 +17,17 @@ from pathlib import Path
 import psycopg
 import uvicorn
 
-from forge import auth, db, jobs_db, pulls
+from forge import auth, db, deploys_db, jobs_db, pulls
 from forge.app import create_app
 from forge.engine import Engine
 from forge.storage import Storage
 from forge.web import create_site
 
 DATA = Path.home() / "tinyforge-data"  # outside the project: no repo is made in there
-RUNNER_FILE = "tinyforge-runner.json"  # in the home folder
+ADD = {  # which program: how the database learns its token. The file is in the home folder.
+    "runner": jobs_db.add_runner,
+    "deployer": deploys_db.add_deployer,
+}
 
 
 @contextlib.contextmanager
@@ -79,13 +82,14 @@ def serve(root, port):
             pool.close()
 
 
-def add_runner(name, url):
-    """Give the runner `name` a new token: its hash to the database, itself to the file.
+def add_program(kind, name, url):
+    """Give the runner or deployer `name` a new token: its hash to the database, itself to
+    the file.
 
-    A file of another runner or server is refused before anything changes. The file is
+    A file of another name or server is refused before anything changes. The file is
     written inside the transaction, so if that fails the old token stays good.
     """
-    path = Path.home() / RUNNER_FILE
+    path = Path.home() / f"tinyforge-{kind}.json"
     if path.exists():
         try:
             old = json.loads(path.read_bytes())
@@ -93,12 +97,12 @@ def add_runner(name, url):
         except (OSError, ValueError, KeyError, TypeError):
             same = False
         if not same:
-            raise db.NotReady(f"{path} is for another runner or address: move it away first")
+            raise db.NotReady(f"{path} is for another {kind} or address: move it away first")
     token = secrets.token_urlsafe(32)
     written = json.dumps({"url": url, "name": name, "token": token}).encode()
     try:
         with db.connect(db.settings_from_env()) as conn:  # commits when the block ends
-            jobs_db.add_runner(conn, name, auth._token_hash(token))
+            ADD[kind](conn, name, auth._token_hash(token))
             beside = path.with_name(path.name + ".new")
             beside.write_bytes(written)
             os.replace(beside, path)
@@ -108,7 +112,7 @@ def add_runner(name, url):
         raise db.NotReady(f"the database refused: {type(error).__name__}") from None
     except OSError as error:
         raise db.NotReady(f"can't write {path}: {error.strerror}") from None
-    print(f"wrote {path} for the runner {name}")
+    print(f"wrote {path} for the {kind} {name}")
 
 
 def port_number(text):
@@ -121,24 +125,25 @@ def port_number(text):
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m forge", description="The Forge server.")
     parser.add_argument(
-        "command", nargs="?", choices=["setup", "add-runner"],
-        help="setup: write .env, once. add-runner: make a runner's token and file")
-    parser.add_argument("name", nargs="?", help="of the runner, for add-runner")
-    parser.add_argument("--url", help="of the server, for add-runner")
+        "command", nargs="?", choices=["setup", *(f"add-{kind}" for kind in ADD)],
+        help="setup: write .env, once. add-...: make its token and file")
+    parser.add_argument("name", nargs="?", help="of the runner or deployer, for add-...")
+    parser.add_argument("--url", help="of the server, for add-...")
     parser.add_argument("--data", type=Path, default=DATA, help="folder for the repos (default: %(default)s)")
     parser.add_argument("--port", type=port_number, default=8000)
     args = parser.parse_args(argv)
-    if args.command == "add-runner" and not (args.name and args.url):
-        parser.error("add-runner needs a name and --url")
-    if args.command != "add-runner" and (args.name or args.url):
-        parser.error("a name and --url are only for add-runner")
+    adds = (args.command or "").startswith("add-")
+    if adds and not (args.name and args.url):
+        parser.error(f"{args.command} needs a name and --url")
+    if not adds and (args.name or args.url):
+        parser.error("a name and --url are only for add-runner and add-deployer")
     try:
         if args.command == "setup":
             made = db.write_env_file()
             print(f"{'wrote' if made else 'kept the existing'} {db.ENV_FILE}")
             print("next: start Docker Desktop, `docker compose up -d`, `python -m forge`")
-        elif args.command == "add-runner":
-            add_runner(args.name, args.url)
+        elif adds:
+            add_program(args.command.removeprefix("add-"), args.name, args.url)
         else:
             serve(args.data, args.port)
     except db.NotReady as error:

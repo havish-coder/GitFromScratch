@@ -216,6 +216,19 @@ def port(slot, stage):
     return None if stage == "build" else FIRST_PORT + 10 * slot + ENVIRONMENTS.index(stage)
 
 
+def held(conn, deployment_id, key):
+    """(repo id, stage, commit) of the running deployment that this key belongs to."""
+    row = conn.execute(
+        "SELECT d.repo_id, d.stage, r.commit FROM deployments d"
+        " JOIN releases r ON r.id = d.release_id"
+        " WHERE d.id = %s AND d.key_hash = %s AND d.state = 'running'",
+        (deployment_id, auth._token_hash(key)),
+    ).fetchone()
+    if row is None:
+        raise Lost()
+    return row
+
+
 def alive(conn, deployment_id, key, log):
     """The deployer is there, and `log` is its whole log so far.
 
@@ -429,3 +442,40 @@ def images(conn, repo_id):
         ):
             needed.add(image)
     return needed
+
+
+def state(conn):
+    """([(repo id, stage, port, Release)] of all that has to run, the images to keep).
+
+    Also of repos where deployment was turned off: what runs there keeps running. All from
+    one snapshot, so an image can't fall between two answers. First in its transaction.
+    """
+    conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+    running, keep = [], set()
+    for repo_id, slot in conn.execute(
+            "SELECT repo_id, slot FROM targets ORDER BY slot").fetchall():
+        keep |= images(conn, repo_id)
+        for stage in ENVIRONMENTS:
+            if release := live(conn, repo_id, stage):
+                running.append((repo_id, stage, port(slot, stage), release))
+    return running, keep
+
+
+# --- deployers -----------------------------------------------------------------------------
+
+
+def add_deployer(conn, name, token_hash):
+    """A new deployer, or a new token for the one of this name: the old one stops working."""
+    conn.execute(
+        "INSERT INTO deployers (name, token_hash) VALUES (%s, %s)"
+        " ON CONFLICT (name) DO UPDATE SET token_hash = excluded.token_hash",
+        (name, token_hash),
+    )
+
+
+def see_deployer(conn, token_hash):
+    """The id of the deployer with this token, noted as seen now, or None."""
+    row = conn.execute(
+        "UPDATE deployers SET seen = now() WHERE token_hash = %s RETURNING id", (token_hash,)
+    ).fetchone()
+    return row and row[0]
