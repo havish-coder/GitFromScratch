@@ -7,7 +7,6 @@ Invariant: one data folder has at most one server, so start-up may delete leftov
 import argparse
 import contextlib
 import json
-import msvcrt
 import os
 import secrets
 import sys
@@ -30,11 +29,29 @@ ADD = {  # which program: how the database learns its token. The file is in the 
 }
 
 
+if os.name == "nt":
+    import msvcrt
+
+    def _lock(file):
+        msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+
+    def _unlock(file):
+        msvcrt.locking(file.fileno(), msvcrt.LK_UNLCK, 1)
+else:  # GitHub's Linux machine, which runs the tests with containers
+    import fcntl
+
+    def _lock(file):
+        fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def _unlock(file):
+        fcntl.flock(file, fcntl.LOCK_UN)
+
+
 @contextlib.contextmanager
 def only_server(root):
     """Hold an operating-system lock on <root>/server.lock, or raise db.NotReady.
 
-    Unlike a lock file that merely exists, Windows frees this lock when the process dies,
+    Unlike a lock file that merely exists, the system frees this lock when the process dies,
     however it dies. The file itself stays.
     """
     root = Path(root)
@@ -46,14 +63,14 @@ def only_server(root):
     with file:
         file.seek(0)  # everyone locks the same byte, the first
         try:
-            msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+            _lock(file)
         except OSError:
             raise db.NotReady(f"another server is already using {root}") from None
         try:
             yield
         finally:
             file.seek(0)
-            msvcrt.locking(file.fileno(), msvcrt.LK_UNLCK, 1)
+            _unlock(file)
 
 
 def serve(root, port):
