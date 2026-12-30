@@ -8,7 +8,7 @@ Updated 2026-12-30. M6 and M7 are merged into main (pull requests #1 to #8). The
 - Owed: learning note 13, and the grills for M2 to M6.
 - For new pages: a name from a repo gets the class `name` (its spaces stay visible), and a page that lists things has a limit and says how much it leaves out.
 
-## Member 2: M8, deployment (built, pull request to come)
+## Member 2: M8, deployment (built, in review)
 
 **In one sentence:** after a merge, the tested commit of `main` becomes one image, and that same image goes through dev, qa and uat to prod, with an approval before prod and a way back.
 
