@@ -169,6 +169,6 @@ def test_a_repo_has_one_slot_of_ten(world):
 
 
 def test_deployers_have_their_own_names_and_tokens(world):
-    world.insert("deployers", name="pc", token_hash="x")
-    world.refuses(UNIQUE, world.insert, "deployers", name="pc", token_hash="y")
-    world.refuses(UNIQUE, world.insert, "deployers", name="other", token_hash="x")
+    world.insert("deployers", name="mine", token_hash="t")
+    world.refuses(UNIQUE, world.insert, "deployers", name="mine", token_hash="y")
+    world.refuses(UNIQUE, world.insert, "deployers", name="other", token_hash="t")
