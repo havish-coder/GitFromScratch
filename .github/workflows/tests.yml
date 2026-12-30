@@ -68,7 +68,7 @@ jobs:
         if: failure()
         run: Get-Content "$env:RUNNER_TEMP\pg.log" -Tail 50 -ErrorAction SilentlyContinue
 
-  # The Windows machines have no Linux containers, so the tests of the runner's containers skip
+  # The Windows machines have no Linux containers, so the tests with real containers skip
   # there. Here a missing Docker or image is a failure, not a skip.
   docker:
     name: docker
@@ -92,7 +92,7 @@ jobs:
         run: docker pull --quiet python:3.13-slim
 
       - name: Run the tests
-        run: python -m pytest -q -rs --durations=5 tests/test_runner_docker.py
+        run: python -m pytest -q -rs --durations=5 tests/test_runner_docker.py tests/test_deployer.py tests/test_deployer_docker.py
 
   # One name to require in the branch protection of main, however many parts there are.
   all:

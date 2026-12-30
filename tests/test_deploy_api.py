@@ -281,6 +281,37 @@ def test_the_state_is_of_one_moment(stage, monkeypatch):
     assert [one["stage"] for one in stage.state()["live"]] == ["dev"]
 
 
+def test_the_deployer_itself_against_this_server(stage, monkeypatch):
+    """Its client and all its steps with the real server. Only Docker is a pretend one."""
+    from deployer import docker, right, work
+    from deployer.client import Client
+    from deployer_helpers import BASE, PretendDocker
+    from runner.client import Rejected, Stop
+
+    pretend = PretendDocker()
+    monkeypatch.setattr(docker, "run", pretend.run)
+    client = Client(f"http://127.0.0.1:{stage.server.port}", stage.token)
+    change(stage.pool, "UPDATE releases SET config = jsonb_set(jsonb_set(config, '{image}',"
+           " to_jsonb(%s::text)), '{smoke}', '\"/health\"')", BASE)
+    done = []
+    while task := client.take():
+        assert work.do(client, task, "pc", [BASE], BASE) == ("success", True)
+        done.append(task["stage"])
+    assert done == ["build", "dev", "qa", "uat"]
+    names = [name for name in pretend.build_input if pretend.build_input[name] is not None]
+    assert sorted(names) == ["Dockerfile", "work/README", "work/app/serve.py"]
+    assert right.put_right("pc", client.state(), BASE) == []
+    assert [pretend.serving(port) for port in range(8001, 8005)] == [pretend.built] * 3 + [None]
+    log = rows(stage.pool, "SELECT log FROM deployments WHERE stage = 'dev'")[0]["log"]
+    assert b"switched to the new version" in bytes(log)
+    for ask in (client.alive, lambda task, log: client.finish(task, "failure", None)):
+        with pytest.raises(Stop):
+            ask({"id": 1, "key": "old"}, b"")
+    client.token = "x"
+    with pytest.raises(Rejected):
+        client.state()
+
+
 # --- add-deployer --------------------------------------------------------------------------
 
 
