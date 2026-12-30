@@ -106,9 +106,18 @@ jobs:
 
 **Trade-off.** No sharing between jobs yet: each job runs in a fresh container. Open grill question for M7: how would jobs share work (artifacts, caching)?
 
-## ADR-006: Environments — stub, decide at M8 planning (kickoff grill Q6)
+## ADR-006: Environments (stub from kickoff grill Q6, decided 2026-12-28 at the M8 plan)
 
-**Default candidate.** One container per environment (`dev`, `qa`, `uat`, `prod`), all running the *same* image tag (the commit hash), on separate ports (8001–8004), with per-environment config passed as environment variables. Prod uses continuous **delivery** (a manual approval gate) by default, with a switch for continuous **deployment** so we can compare the two.
+**Context.** The brief wants dev, qa, uat and prod on one computer, and both delivery and deployment to compare.
+
+**Decision.**
+1. One app container for each environment, all from the *same* image, named by its hash. Configuration comes in as environment variables.
+2. Ports 8001 to 8004 on 127.0.0.2 for the first repo, the next ten for the second, and so on. Not 127.0.0.1: a browser sends the Forge login to every port of that address (found by member 1).
+3. Prod waits for the approval of an admin (continuous **delivery**). A switch for each repo makes it automatic (continuous **deployment**).
+
+**Why.** Building again for each environment could give something else than what was tested. The hash makes "the same image" a fact, where a tag can be moved.
+
+**Trade-off.** Real environments differ in more than their settings, such as data and load. These four don't.
 
 ## ADR-007: Demo project — stub, decide at M7 planning (kickoff grill Q7)
 
@@ -477,3 +486,25 @@ Skipped as a separate step at the user's request. Depth is calibrated during eac
 **Trade-off.**
 - Two transactions for each merge, and every move of `main` first looks for an unfinished plan.
 - Showing a pull request computes the merge again. The answer depends only on two commits, so it can be cached.
+
+## ADR-032: The deployer (2026-12-28, M8 plan)
+
+**Context.** A deployed app keeps running, has a port and gets requests. A job has none of that: it ends, and it has no network (ADR-019). A job may also run twice, which a deployment has to survive. The interfaces are in `docs/contracts/m8.md`.
+
+**Decision.**
+1. **A program of its own, with its own token.** The runner gets no new rights.
+2. **A deployment says what should run, not what to do.** So doing it twice gives the same result, and after a crash the deployer compares Docker with the records.
+3. **The new version starts beside the old one** and takes over only after a smoke test. A second test through the real port can still switch back.
+4. **A closed network and a gateway of ours.** The gateway reads from a small file which container is the current one.
+5. **No Dockerfile from the repo,** only a base image from the deployer's list and a start command.
+6. **The same table for building and deploying:** `build` is the first stage.
+
+**Why.**
+- Choice 1: the runner executes what anybody pushed. Whoever breaks out of a job should not find the rights to change prod.
+- Choice 4: in our trial, an app on a normal Docker network reached both databases of this computer. On the closed network it reached nothing. Switching through the file lost none of 2,071 requests; moving a network name left 4 of 355 without an answer.
+- Choice 3: a release that waits for an approval never blocks a rollback, because going back is what has to work when something is wrong.
+- Choice 5: a Dockerfile can name any image and run anything during the build.
+
+**Trade-off.**
+- For a moment two versions run side by side. An app with a database would have to be ready for that.
+- Only apps that need nothing but the files of the repo and the base image can be deployed.

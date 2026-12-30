@@ -1,20 +1,39 @@
 # Next
 
-Updated 2026-12-28. M6 is merged into main (pull requests #1 to #5). The pull request rules are in `docs/contracts/m6.md`, the page rules in `docs/contracts/m6-web.md`.
+Updated 2026-12-30. M6 and M7 are merged into main (pull requests #1 to #8). The pull request rules are in `docs/contracts/m6.md`, the page rules in `docs/contracts/m6-web.md`.
 
-## Member 1: M7, the workflow engine
+## Member 1: M7, the workflow engine (built and merged)
 
 - Contract `docs/contracts/m7.md`, decisions ADR-018 and ADR-019.
 - Owed: learning note 13, and the grills for M2 to M6.
 - For new pages: a name from a repo gets the class `name` (its spaces stay visible), and a page that lists things has a limit and says how much it leaves out.
 
-## Member 2: M8 plan or M5b
+## Member 2: M8, deployment (in progress)
 
-Pick one with your human, then plan it and wait for the "go":
-- **M8 plan:** environments and deployment (ADR-006 is decided at this planning). It builds on M7, so the plan can start now but the build waits for M7.
-- **M5b:** packfiles and deltas. It does not depend on M7.
+**In one sentence:** after a merge, the tested commit of `main` becomes one image, and that same image goes through dev, qa and uat to prod, with an approval before prod and a way back.
 
-Other small tasks that are free: clean-up of old tokens and unused objects on the server, and the server on Linux and Mac.
+```text
+main is green -> build image -> dev -> qa -> uat -> [approval] -> prod
+                                 a failed smoke test stops here, and the old version stays
+```
+
+The rules are in `docs/contracts/m8.md`, the reasons in ADR-006 and ADR-032.
+
+### Steps
+
+1. Done: the Linux job on GitHub for the Docker tests of M7, which member 1 left to us.
+2. Done: contract `docs/contracts/m8.md`, ADR-006 and ADR-032. Reviewed by member 1 on 2026-12-30, and changed after it (section 11).
+3. Reading `deploy.yml`, and the tables: releases, environments, deployments.
+4. The rules: green commit to release, the order of the environments, approval, rollback, a newer release replacing one that waits.
+5. The routes for the deployer, and its token.
+6. The deployer: build, start, smoke test, switch, back again, clean up old images.
+7. The demo: `examples/prices` gets `/predict` and `/health`, with the standard library only.
+8. The pages: tab "Deployments" with what runs where, Approve, Roll back, and the logs.
+9. The whole story of the brief as a test, with a deliberately broken version and the rollback. Learning note 15.
+
+Two pull requests: steps 1 to 5 (server), then 6 to 9.
+
+**Still free:** M5b (packfiles and deltas), clean-up of old tokens and unused objects, the server on Linux and Mac.
 
 ## Known limits
 
