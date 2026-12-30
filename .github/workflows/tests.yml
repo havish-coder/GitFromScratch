@@ -91,8 +91,14 @@ jobs:
       - name: Get the image that the tests use
         run: docker pull --quiet python:3.13-slim
 
+      # The story of the brief needs the server too, so this job has our real database.
+      - name: Start PostgreSQL
+        run: |
+          python -m forge setup
+          docker compose up -d --wait
+
       - name: Run the tests
-        run: python -m pytest -q -rs --durations=5 tests/test_runner_docker.py tests/test_deployer.py tests/test_deployer_docker.py
+        run: python -m pytest -q -rs --durations=5 tests/test_runner_docker.py tests/test_deployer.py tests/test_deployer_docker.py tests/test_story_deploy.py
 
   # One name to require in the branch protection of main, however many parts there are.
   all:

@@ -15,13 +15,12 @@ Status: ⬜ not started · 🔨 in progress · ✅ done (grill passed)
 | M5b | Packfiles and delta compression (moved into v1 by ADR-004) | ⬜ |
 | M6 | Web pages (member 1: sign in, files, history, commits) and pull requests (member 2: server, merge, protection, pages) | 🔨 built and merged into main (pull requests #1 to #5, plus CI on GitHub); M6 grill pending |
 | M7 | Workflow engine: YAML subset (ADR-005), triggers, queue, Docker runner, logs, status checks | 🔨 built (contract `docs/contracts/m7.md`, ADR-018, ADR-019, note 14) and played in the browser with real Docker; M7 grill pending |
-| M8 | CD: image build, environments (ADR-006), promotion, approval gate, rollback, smoke tests | ⬜ |
+| M8 | CD: image build, environments (ADR-006), promotion, approval gate, rollback, smoke tests | 🔨 built (contract `docs/contracts/m8.md`, ADR-006, ADR-032, note 15), and the brief's story runs with real containers; not yet with the image `tinyforge/job`; M8 grill pending |
 | M9 | Stretch: webhooks, secrets, artifacts, squash merge, issues, UI polish | ⬜ |
 
 ## Decisions to confirm later
 
 - ADR-005: confirm the YAML subset at M7 planning.
-- ADR-006 (environments): decide at M8 planning.
 - ADR-007 (demo project): decide at M7 planning.
 
 ## M5: where it stands (2026-12-24)
