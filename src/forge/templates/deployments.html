@@ -1,0 +1,94 @@
+{% extends "repo.html" %}
+{% block title %}Deployments of {{ repo.owner }}/{{ repo.name }}{% endblock %}
+{% macro decide(one) %}
+<div class="bar actions">
+  {% if one.approve %}<form method="post" action="{{ one.href }}/approve"><button class="button" type="submit">Approve release {{ one.number }}</button></form>{% endif %}
+  {% if one.reject %}<form method="post" action="{{ one.href }}/reject"><button class="button quiet" type="submit">Reject</button></form>{% endif %}
+</div>
+{% endmacro %}
+{% block main %}
+<h1>Deployments</h1>
+{% if message %}<p class="alert" role="alert">{{ message }}</p>{% endif %}
+{% if nobody %}{% include "no_deployer.html" %}{% endif %}
+{% if not is_on %}
+<p class="hint">Deployment is off. When an admin turns it on, each commit of the main branch that has a <code>.tinyforge/deploy.yml</code> and passes its workflows goes to dev, qa and uat, and after an approval to prod.</p>
+{% endif %}
+{% for one in waiting %}
+<section class="panel approval" aria-label="Waiting for an approval">
+  <h2><a href="{{ one.href }}">Release {{ one.number }}</a> waits for an approval to go to {{ one.stage }}</h2>
+  <p class="muted">Commit <span class="hash">{{ one.short }}</span>, waiting since {{ one.created }}</p>
+  {% if one.reject %}{{ decide(one) }}{% else %}<p class="muted">An admin of this repo decides.</p>{% endif %}
+</section>
+{% endfor %}
+{% if newest %}
+<section class="panel" aria-labelledby="newest">
+  <h2 id="newest">The newest commit of the main branch</h2>
+  {% if newest.number %}
+  <p><span class="hash">{{ newest.commit }}</span> is release {{ newest.number }}.</p>
+  {% elif newest.why %}
+  <p>{% if newest.commit %}<span class="hash">{{ newest.commit }}</span> isn't a release yet: {% endif %}{{ newest.why }}.</p>
+  {% else %}
+  <p><span class="hash">{{ newest.commit }}</span> becomes a release in a moment.</p>
+  {% endif %}
+  {% if newest.error %}<p class="reason">Its deploy.yml can't be used:</p>
+  <pre class="command">{{ newest.error }}</pre>{% endif %}
+</section>
+{% endif %}
+<h2 class="part">Environments</h2>
+<ul class="list">
+  {% for place in places %}
+  <li class="row">
+    <strong class="stage">{{ place.stage }}</strong>
+    <div class="grow">
+      {% if place.live %}
+      <a class="row-title" href="{{ place.live.href }}">Release {{ place.live.number }}</a>
+      <div class="muted">commit <span class="hash">{{ place.live.short }}</span> &middot; since {{ place.live.ended }}</div>
+      <a href="{{ place.address }}" rel="noreferrer">{{ place.address }}</a>
+      {% else %}
+      <span class="muted">nothing yet</span>
+      {% endif %}
+      {% for one in place.going %}
+      <div><a href="{{ one.href }}">Release {{ one.number }}</a> <span class="badge run-{{ one.state }}">{{ one.state }}</span></div>
+      {% endfor %}
+    </div>
+    {% if place.earlier %}
+    <form class="chooser" method="post" action="{{ repo_url }}/environments/{{ place.stage }}/rollback">
+      <label for="back-{{ place.stage }}">Back to</label>
+      <select class="field" id="back-{{ place.stage }}" name="release">
+        {% for number, short in place.earlier %}<option value="{{ number }}">release {{ number }} ({{ short }})</option>{% endfor %}
+      </select>
+      <button class="button quiet" type="submit">Roll back {{ place.stage }}</button>
+    </form>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ul>
+<p class="muted">The addresses work only on the computer where the deployer runs.</p>
+<h2 class="part">{% if more %}The latest deployments{% else %}All deployments{% endif %}</h2>
+{% if recent %}
+<ul class="list">
+  {% for one in recent %}
+  <li class="row">
+    <div class="grow">
+      <a class="row-title" href="{{ one.href }}">Release {{ one.number }}: {{ one.stage }}</a>
+      <div class="muted">commit <span class="hash">{{ one.short }}</span> &middot; {{ one.created }}{% if one.by %} &middot; {{ one.by }}{% endif %}{% if one.took %} &middot; took {{ one.took }}{% endif %}</div>
+      {% if one.reason %}<div class="reason">{{ one.reason }}</div>{% endif %}
+    </div>
+    <span class="badge run-{{ one.state }}">{{ one.state }}</span>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="muted">There are no deployments yet.</p>
+{% endif %}
+{% if admin %}
+<section class="panel" aria-labelledby="settings">
+  <h2 id="settings">Settings</h2>
+  <form class="stack" method="post" action="{{ page }}/settings">
+    <label class="tick"><input type="checkbox" name="on"{% if is_on %} checked{% endif %}> Deploy the main branch</label>
+    <label class="tick"><input type="checkbox" name="automatic"{% if automatic %} checked{% endif %}> To prod without an approval</label>
+    <button class="button quiet" type="submit">Save settings</button>
+  </form>
+</section>
+{% endif %}
+{% endblock %}

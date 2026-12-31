@@ -8,7 +8,7 @@ Updated 2026-12-30. M6 and M7 are merged into main (pull requests #1 to #8). The
 - Owed: learning note 13, and the grills for M2 to M6.
 - For new pages: a name from a repo gets the class `name` (its spaces stay visible), and a page that lists things has a limit and says how much it leaves out.
 
-## Member 2: M8, deployment (in progress)
+## Member 2: M8, deployment (built, in review)
 
 **In one sentence:** after a merge, the tested commit of `main` becomes one image, and that same image goes through dev, qa and uat to prod, with an approval before prod and a way back.
 
@@ -23,15 +23,15 @@ The rules are in `docs/contracts/m8.md`, the reasons in ADR-006 and ADR-032.
 
 1. Done: the Linux job on GitHub for the Docker tests of M7, which member 1 left to us.
 2. Done: contract `docs/contracts/m8.md`, ADR-006 and ADR-032. Reviewed by member 1 on 2026-12-30, and changed after it (section 11).
-3. Reading `deploy.yml`, and the tables: releases, environments, deployments.
-4. The rules: green commit to release, the order of the environments, approval, rollback, a newer release replacing one that waits.
-5. The routes for the deployer, and its token.
-6. The deployer: build, start, smoke test, switch, back again, clean up old images.
-7. The demo: `examples/prices` gets `/predict` and `/health`, with the standard library only.
-8. The pages: tab "Deployments" with what runs where, Approve, Roll back, and the logs.
-9. The whole story of the brief as a test, with a deliberately broken version and the rollback. Learning note 15.
+3. Done: reading `deploy.yml`, and the tables: releases, environments, deployments.
+4. Done: the rules: green commit to release, the order of the environments, approval, rollback, a newer release replacing one that waits.
+5. Done: the routes for the deployer, and its token.
+6. Done: the deployer: build, start, smoke test, switch, back again, clean up old images.
+7. Done: the demo: `examples/prices` gets `/predict` and `/health`, with the standard library only.
+8. Done: the pages: tab "Deployments" with what runs where, Approve, Reject, Roll back, Try again, and the logs.
+9. Done: the whole story of the brief as a test (`tests/test_story_deploy.py`), with two broken versions, one that is wrong and passes, and the rollback. Learning note 15.
 
-Two pull requests: steps 1 to 5 (server), then 6 to 9.
+One pull request for steps 3 to 9, once all of it is done.
 
 **Still free:** M5b (packfiles and deltas), clean-up of old tokens and unused objects, the server on Linux and Mac.
 
