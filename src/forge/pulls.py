@@ -511,7 +511,11 @@ def merge_pull(pool, storage, user, owner, name, *, number, head):
 
 
 def _move(pool, folder, repo, main_name, move, made):
-    """Move main to `made`, then make the rows say what main says."""
+    """Move main to `made`, then make the rows say what main says.
+
+    Main's lock is its new file, so it is gone once main has moved: from then on the next
+    merge may have a plan of its own, and only ours is settled here.
+    """
     failure = None
     try:
         move(made)
@@ -520,7 +524,7 @@ def _move(pool, folder, repo, main_name, move, made):
     tip = refs.branches(folder).get(main_name)
     try:
         with pool.connection() as conn:
-            settle(conn, folder, repo.id, tip)
+            settle(conn, folder, repo.id, tip, only=made)
     except psycopg.Error as error:  # whoever holds main next does it
         log.error("repo %s: %s is at %s, but the rows of its pull requests are not settled (%s)",
                   repo.id, main_name, tip, type(error).__name__)
@@ -594,15 +598,21 @@ def set_protection(pool, storage, user, owner, name, *, protection):
 # --- putting things right ------------------------------------------------------
 
 
-def settle(conn, repo, repo_id, tip):
+def settle(conn, repo, repo_id, tip, only=None):
     """Make the rows say what main says, after a merge that was cut off.
 
-    `tip` is where main is. The caller holds main's lock, and commits. A plan whose commit
-    main reaches has happened: the row is finished, its issues are closed and the move is logged.
-    Any other plan never will, as nobody but its merge moves main to that commit, and that merge
-    had the lock.
+    `tip` is where main is. The caller commits, and either holds main's lock or names the
+    commit of its own plan, the `only` one to look at. A plan whose commit main reaches has
+    happened: the row is finished, its issues are closed and the move is logged. Any other plan
+    never will, as nobody but its merge moves main to that commit, and that merge had the lock.
     """
     for pull in pulls_db.planned(conn, repo_id):
+        if only not in (None, pull.made):
+            continue
+        # The merge itself may be writing the same rows just now: wait for it, then look again.
+        now = pulls_db.find_pull(conn, repo_id, pull.number, lock=True)
+        if (now.state, now.made) != ("open", pull.made):
+            continue
         if _happened(repo, tip, pull):
             pulls_db.finish_merge(conn, pull.id)
             issues_db.close_fixed(conn, pull.id, pull.ended_by.id)
