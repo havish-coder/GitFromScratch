@@ -35,7 +35,7 @@ All of this is built. What is left are the extras (M9) and packfiles (M5b).
 |---|---|---|
 | **tgit, local** (M1 to M4) | `init add commit status log diff branch switch checkout reset merge` and the low-level commands | `src/tgit/` |
 | **tgit, remote** (M5) | `login clone remote fetch push pull config` | `src/tgit/remote.py`, `forge_api.py`, `config.py`, `transfer.py` |
-| **Forge server** (M5, M6) | accounts, tokens, repos, roles (read/write/admin), fetch, push, push log, pull requests, protection of `main`, web pages | `src/forge/` |
+| **Forge server** (M5, M6) | accounts, tokens, repos, roles (read/write/admin), fetch, push, push log, pull requests, protection of `main`, issues (M9), web pages | `src/forge/` |
 | **Workflows** (M7) | YAML files in the repo start jobs in Docker, on a push, a pull request, a time or by hand; logs and checks | `src/forge/engine.py`, `workflow.py`, `jobs_db.py`, `runs.py`, `src/runner/` |
 | **Deployment** (M8) | a green commit of `main` becomes one image and goes through dev, qa and uat to prod, with an approval and a way back | `src/forge/deploy*.py`, `src/deployer/` |
 | **CI** (M6) | tests run on every push and pull request | `.github/workflows/tests.yml` |
@@ -155,7 +155,7 @@ M0 to M8 are merged into main. Member 2's pull request pages are in `src/forge/w
 
 | Extra | Where it stands |
 |---|---|
-| Issues | contract `docs/contracts/m9-issues.md`, ADR-033 |
+| Issues | built, in review: contract `docs/contracts/m9-issues.md`, ADR-033, learning note 16 |
 | Squash merge | after issues |
 | Webhooks | after squash merge |
 | Secrets, artifacts | talk to member 1 first: they change the engine and the runner |

@@ -12,7 +12,7 @@ Updated 2026-12-31. M0 to M8 are merged into main (pull requests #1 to #10). The
 
 One extra is one pull request: issues, squash merge, webhooks. Then secrets and artifacts, after talking to member 1.
 
-### Issues
+### Issues (built, in review: pull request 12)
 
 **In one sentence:** somebody writes down a bug or a task, others discuss it, and merging a pull request that says `Fixes #12` closes it.
 
@@ -22,7 +22,7 @@ The rules are in `docs/contracts/m9-issues.md`, the reasons in ADR-033.
 2. Done: the tables, one row of numbers for issues and pull requests, and the API.
 3. Done: `Fixes #12`: reading it, and closing the issues at the merge, also after a crash.
 4. Done: the pages: tab "Issues", the list, one issue, a new one, and `#12` as a link.
-5. The story as a test, and learning note 16.
+5. Done: the story as a test (`tests/test_story_issues.py`), and learning note 16.
 
 **Still free:** clean-up of old tokens and unused objects, trying the server on a Mac.
 

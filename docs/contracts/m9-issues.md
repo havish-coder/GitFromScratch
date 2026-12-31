@@ -165,12 +165,11 @@ def kinds(*at, numbers): ...                  # {12: "issues" or "pulls"}, for t
 ## 8. Tests
 
 - `test_issue_words.py`: section 4 without a database, with long and hostile texts, whose time must grow only in step with their length.
+- `test_issue_fixes.py`: closing at the merge, also after a stop at each step, and against somebody who closes the issue by hand.
 - `test_issues_db.py`: what the tables refuse; many issues and pull requests at once get different numbers.
 - `test_api_issues.py`: every route with every role, every limit, every 409.
-- `test_pulls_crash.py`, one more case: a stop between moving `main` and the rows. `settle` then closes the issues, once.
-- Races: two closes at once; a close against a merge that fixes the same issue.
 - `test_web_issues.py`: every page and role, hostile texts, the links.
-- The story: an issue for story A, a pull request with `Fixes #1`, and the merge closes it.
+- `test_story_issues.py`: a reader reports a bug, the fix conflicts, the merge closes it, it comes back, and a second merge closes it again.
 
 ## 9. Left out
 

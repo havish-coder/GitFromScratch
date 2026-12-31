@@ -16,7 +16,7 @@ Status: ⬜ not started · 🔨 in progress · ✅ done (grill passed)
 | M6 | Web pages (member 1: sign in, files, history, commits) and pull requests (member 2: server, merge, protection, pages) | 🔨 built and merged into main (pull requests #1 to #5, plus CI on GitHub); M6 grill pending |
 | M7 | Workflow engine: YAML subset (ADR-005), triggers, queue, Docker runner, logs, status checks | 🔨 built and merged into main (contract `docs/contracts/m7.md`, ADR-018, ADR-019, note 14) and played in the browser with real Docker; M7 grill pending |
 | M8 | CD: image build, environments (ADR-006), promotion, approval gate, rollback, smoke tests | 🔨 built and merged into main (contract `docs/contracts/m8.md`, ADR-006, ADR-032, note 15), and the brief's story runs with real containers and the real scikit-learn and ruff; M8 grill pending |
-| M9 | Extras (member 2): issues, squash merge, webhooks; then secrets and artifacts, after talking to member 1 | 🔨 issues: contract `docs/contracts/m9-issues.md`, ADR-033 |
+| M9 | Extras (member 2): issues, squash merge, webhooks; then secrets and artifacts, after talking to member 1 | 🔨 issues: built (contract `docs/contracts/m9-issues.md`, ADR-033, note 16), in review; the others not started; M9 grill pending |
 
 ## Decisions to confirm later
 
