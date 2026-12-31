@@ -508,3 +508,25 @@ Skipped as a separate step at the user's request. Depth is calibrated during eac
 **Trade-off.**
 - For a moment two versions run side by side. An app with a database would have to be ready for that.
 - Only apps that need nothing but the files of the repo and the base image can be deployed.
+
+## ADR-033: Issues (2026-12-31, M9 plan)
+
+**Context.** The brief wants a basic issue tracker that is linked from pull requests. The interfaces are in `docs/contracts/m9-issues.md`.
+
+**Decision.**
+1. **One row of numbers for issues and pull requests,** in two tables.
+2. **`Fixes #12` is read once,** when the pull request is opened, and saved as a link.
+3. **The merge closes the issues in the transaction that finishes it.**
+4. **An issue can be opened again,** a pull request still can't.
+5. **What was said and done is one list,** to which rows are only added.
+
+**Why.**
+- Choice 1: with two rows of numbers, `#12` could mean two things. One table for both would give every issue empty columns for branches and commits, and every query about pull requests would have to leave the issues out.
+- Choice 2: the page can say what a merge will close before anybody clicks. Texts can't be edited, so the link can't become wrong.
+- Choice 3: the merge already survives a crash, because `settle` finishes it. The issues get that for free.
+- Choice 4: a bug can come back. A pull request hangs on commits and branches that have moved on.
+
+**Trade-off.**
+- The database can't refuse the same number in both tables. Only the lock on the repo's row prevents it.
+- A pull request that names an issue which is written only later isn't linked.
+- `Fixes #12` in a commit message does nothing, other than on GitHub.

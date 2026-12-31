@@ -12,11 +12,11 @@ Status: ⬜ not started · 🔨 in progress · ✅ done (grill passed)
 | M4 | Merge base, fast-forward, three-way merge, conflicts | 🔨 built and verified against real Git (1,482 tests pass, 1 skipped, 4 need the missing `tgit.exe`); M4 grill pending |
 | — | **Before M5:** check that the Docker daemon is running (PostgreSQL needs it) | ✅ |
 | M5 | Forge server (FastAPI + PostgreSQL) + clone/fetch/push, loose-object protocol | 🔨 built and checked against real Git and a real PostgreSQL; M5 grill pending |
-| M5b | Packfiles and delta compression (moved into v1 by ADR-004) | ⬜ |
+| M5b | Packfiles and delta compression (moved into v1 by ADR-004) | 🔨 member 1; part 1 is in pull request 11 |
 | M6 | Web pages (member 1: sign in, files, history, commits) and pull requests (member 2: server, merge, protection, pages) | 🔨 built and merged into main (pull requests #1 to #5, plus CI on GitHub); M6 grill pending |
-| M7 | Workflow engine: YAML subset (ADR-005), triggers, queue, Docker runner, logs, status checks | 🔨 built (contract `docs/contracts/m7.md`, ADR-018, ADR-019, note 14) and played in the browser with real Docker; M7 grill pending |
-| M8 | CD: image build, environments (ADR-006), promotion, approval gate, rollback, smoke tests | 🔨 built (contract `docs/contracts/m8.md`, ADR-006, ADR-032, note 15), and the brief's story runs with real containers and the real scikit-learn and ruff; M8 grill pending |
-| M9 | Stretch: webhooks, secrets, artifacts, squash merge, issues, UI polish | ⬜ |
+| M7 | Workflow engine: YAML subset (ADR-005), triggers, queue, Docker runner, logs, status checks | 🔨 built and merged into main (contract `docs/contracts/m7.md`, ADR-018, ADR-019, note 14) and played in the browser with real Docker; M7 grill pending |
+| M8 | CD: image build, environments (ADR-006), promotion, approval gate, rollback, smoke tests | 🔨 built and merged into main (contract `docs/contracts/m8.md`, ADR-006, ADR-032, note 15), and the brief's story runs with real containers and the real scikit-learn and ruff; M8 grill pending |
+| M9 | Extras (member 2): issues, squash merge, webhooks; then secrets and artifacts, after talking to member 1 | 🔨 issues: contract `docs/contracts/m9-issues.md`, ADR-033 |
 
 ## Decisions to confirm later
 
