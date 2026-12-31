@@ -34,6 +34,7 @@ def test_opening_gives_the_whole_pull_request(team):
         "source": "story-a", "state": "open", "main": team.main, "head": oid,
         "merge": "clean", "conflicts": [], "ahead": 1, "behind": 0, "blocked": [],
         "approvals": {"have": 0, "need": 0}, "reviews": [], "checks": [], "ended": None,
+        "fixes": [],
     }
     shown = team.show()
     assert TIME.fullmatch(shown.pop("opened")) and shown == made

@@ -9,7 +9,7 @@ import contextlib
 import psycopg
 import pytest
 
-from forge import db, pulls, pulls_db
+from forge import db, issues_db, pulls, pulls_db
 from pull_helpers import plain, refused, team  # noqa: F401
 
 pytest_plugins = ["forge_fixtures"]
@@ -50,8 +50,10 @@ def stop_at(monkeypatch, team, step):
     place, _, when = step.partition(" ")
     if place == "commit":
         monkeypatch.setattr(pulls, "merge_commit", dying(pulls.merge_commit, when == "after"))
-    elif place in ("plan_merge", "finish_merge"):  # "after" is before its transaction ends
-        monkeypatch.setattr(pulls_db, place, dying(getattr(pulls_db, place), when == "after"))
+    elif place in ("plan_merge", "finish_merge", "close_fixed"):
+        module = issues_db if place == "close_fixed" else pulls_db
+        # "after" is before its transaction ends
+        monkeypatch.setattr(module, place, dying(getattr(module, place), when == "after"))
     else:
         real = refs._line  # what is written into the branch file
         if when == "before":

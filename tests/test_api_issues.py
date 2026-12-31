@@ -31,7 +31,7 @@ def test_opening_gives_the_whole_issue(team):
     assert show(team) == made
     assert TIME.fullmatch(made.pop("opened"))
     assert made == {"number": 1, "title": "A bug", "body": "line\n\ttab\r\n", "author": "rita",
-                    "state": "open", "notes": [], "more": False}
+                    "state": "open", "notes": [], "more": False, "pulls": []}
 
 
 def test_what_is_said_and_done_stays_in_order(team):

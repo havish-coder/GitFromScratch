@@ -16,9 +16,10 @@ from forge.app import Body, check_role, find_access, json_body
 from forge.pulls import _one_line, _one_of, _text, _time
 from forge.storage import Rejected
 
-# Both are read at call time.
+# They are read at call time.
 PAGE = 50  # issues in one answer of the list
 NOTES = 500  # notes shown of one issue
+PULLS = 50  # pull requests shown that fix it
 
 
 def _found(issue):
@@ -61,10 +62,12 @@ def show_issue(pool, storage, user, owner, name, *, number):
     with pool.connection() as conn:
         issue = _found(issues_db.find_issue(conn, repo.id, number))
         notes = issues_db.notes_of(conn, issue.id, NOTES + 1)
+        pulls = issues_db.fixing(conn, issue.id, PULLS)
     return {
         "number": issue.number, "title": issue.title, "body": issue.body,
         "author": issue.author, "state": issue.state, "opened": _time(issue.opened),
         "notes": [_note(note) for note in notes[-NOTES:]], "more": len(notes) > NOTES,
+        "pulls": [pull._asdict() for pull in pulls],
     }
 
 

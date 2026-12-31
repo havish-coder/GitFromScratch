@@ -5,11 +5,18 @@ state and the note about its change are written together. The database can't com
 numbers of two tables, so `next_number` is the only place that gives one.
 """
 
+import re
 from collections import namedtuple
+
+MOST_FIXED = 20  # issues that one pull request can close
+# The sides are checked because "prefixes #1" and "fixes #1a" don't mean issue 1.
+FIXES = re.compile(
+    r"(?<!\w)(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?)[ \t]+#([1-9][0-9]{0,8})(?!\w)", re.I)
 
 Issue = namedtuple("Issue", "id number author title body state opened")  # author: the name
 Short = namedtuple("Short", "number title author state opened")
 Note = namedtuple("Note", "id user kind body pull created")  # pull: the number of the merged one
+Link = namedtuple("Link", "number title state")  # an issue or a pull request, seen from the other
 
 
 def next_number(conn, repo_id):
@@ -91,3 +98,55 @@ def change(conn, issue_id, user_id, kind):
     state = {"close": "closed", "reopen": "open"}[kind]
     conn.execute("UPDATE issues SET state = %s WHERE id = %s", (state, issue_id))
     add_note(conn, issue_id, user_id, kind)
+
+
+# --- what a pull request fixes -------------------------------------------------
+
+
+def fixed_numbers(*texts):
+    """The numbers after "Fixes #12" and its like, each once, in order."""
+    found = (int(number) for text in texts for number in FIXES.findall(text))
+    return list(dict.fromkeys(found))[:MOST_FIXED]
+
+
+def link(conn, repo_id, pull_id, numbers):
+    """Remember that this pull request fixes those of the issues that exist."""
+    conn.execute(
+        "INSERT INTO fixes (pull_id, issue_id)"
+        " SELECT %s, id FROM issues WHERE repo_id = %s AND number = ANY(%s::integer[])",
+        (pull_id, repo_id, numbers),
+    )
+
+
+def close_fixed(conn, pull_id, user_id):
+    """Close the open issues that this pull request fixes, in the transaction that says it is
+    merged. Somebody may be closing one just now: the lock waits, and then looks again."""
+    conn.execute(
+        "WITH mine AS (SELECT issues.id FROM issues JOIN fixes ON issue_id = issues.id"
+        "   WHERE pull_id = %(pull)s AND state = 'open'"
+        "   ORDER BY issues.id FOR NO KEY UPDATE OF issues),"
+        " closed AS (UPDATE issues SET state = 'closed' FROM mine WHERE issues.id = mine.id)"
+        " INSERT INTO issue_notes (issue_id, user_id, kind, pull_id)"
+        " SELECT id, %(user)s, 'close', %(pull)s FROM mine",
+        {"pull": pull_id, "user": user_id},
+    )
+
+
+def fixed_by(conn, pull_id):
+    """Links to the issues that this pull request fixes, by number."""
+    rows = conn.execute(
+        "SELECT number, title, state FROM fixes JOIN issues ON issues.id = issue_id"
+        " WHERE pull_id = %s ORDER BY number",
+        (pull_id,),
+    ).fetchall()
+    return [Link(*row) for row in rows]
+
+
+def fixing(conn, issue_id, limit):
+    """Links to the newest `limit` pull requests that fix this issue."""
+    rows = conn.execute(
+        "SELECT number, title, state FROM fixes JOIN pulls ON pulls.id = pull_id"
+        " WHERE issue_id = %s ORDER BY number DESC LIMIT %s",
+        (issue_id, limit),
+    ).fetchall()
+    return [Link(*row) for row in rows]

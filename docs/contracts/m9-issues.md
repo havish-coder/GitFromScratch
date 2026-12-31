@@ -72,8 +72,8 @@ A stranger gets 404 for everything.
 
 ## 4. `#12` and `Fixes #12`
 
-- **Closing words:** `close`, `closes`, `closed`, `fix`, `fixes`, `fixed`, `resolve`, `resolves`, `resolved`, in any case, then spaces, then `#` and a number. Each number needs its own word: `Fixes #3, fixes #4`. A letter, digit or `_` directly before the word or after the number means that it doesn't count.
-- They count in the title and text of a pull request, not in comments or commit messages. At most the first 20 different issues count.
+- **Closing words:** `close`, `closes`, `closed`, `fix`, `fixes`, `fixed`, `resolve`, `resolves`, `resolved`, in any case, then spaces or tabs on the same line, then `#` and a number. Each number needs its own word: `Fixes #3, fixes #4`. A letter, digit or `_` directly before the word or after the number means that it doesn't count.
+- They count in the title and text of a pull request, not in comments or commit messages. At most the first 20 different numbers count.
 - Only issues that exist in this repo when the pull request is opened are linked. Anything else is just text.
 - **At the merge,** every linked issue that is open is closed, by whoever merged. One that is closed already stays as it is. Closing a pull request without merging changes no issue.
 - Opening an issue again after the merge is fine: the merge closes it only once.
@@ -136,6 +136,7 @@ def next_number(conn, repo_id): ...            # locks the repos row; also for p
 def add_issue(conn, repo_id, author_id, title, body): ...
 def link(conn, repo_id, pull_id, numbers): ... # the rows of `fixes`, for those that exist
 def close_fixed(conn, pull_id, user_id): ...   # called with finish_merge, in its transaction
+def fixed_numbers(*texts): ...                 # section 4; pure text
 
 # src/forge/issues.py: the functions of section 5 and their routes. `at` as in m6.md.
 def open_issue(*at, title, body): ...
@@ -144,7 +145,6 @@ def show_issue(*at, number): ...
 def add_comment(*at, number, body): ...
 def close_issue(*at, number): ...
 def reopen_issue(*at, number): ...
-def fixed_numbers(*texts): ...                 # section 4; pure text
 
 # src/forge/web_issues.py: the pages. Templates: issues.html, issue.html, issue_new.html
 ```
@@ -173,3 +173,5 @@ def fixed_numbers(*texts): ...                 # section 4; pure text
 ## 9. Left out
 
 Labels, assigning people, editing and deleting texts, milestones, search, notifications, links to other repos, `#12` in commit messages. Workflows can't start from issues. Webhooks for issues come with the webhooks.
+
+**Known gap:** after a crash between moving `main` and saving the rows, the pull request already shows as merged, and its issues still as open until `settle` runs: at the next start, or when `main` is held the next time.

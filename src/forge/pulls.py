@@ -18,7 +18,7 @@ import psycopg
 from fastapi import Depends, HTTPException, Request
 from fastapi.responses import Response
 
-from forge import db, jobs_db, pulls_db
+from forge import db, issues_db, jobs_db, pulls_db
 from forge.app import Body, check_role, find_access, json_body
 from forge.db import Taken
 from forge.protection import Protection, blocked, counting
@@ -286,6 +286,7 @@ def open_pull(pool, storage, user, owner, name, *, source, title, body):
     try:
         with pool.connection() as conn:
             pull = pulls_db.add_pull(conn, repo.id, user.id, source, title, body)
+            issues_db.link(conn, repo.id, pull.id, issues_db.fixed_numbers(title, body))
             jobs_db.add_event(conn, repo.id, user.id, "pull request", source, tips[source])
     except Taken:
         raise Rejected("exists") from None
@@ -321,6 +322,7 @@ def show_pull(pool, storage, user, owner, name, *, number):
         comparison = Comparison(None, [], len(ahead), len(behind), None)
     with pool.connection() as conn:
         rules = _rules(conn, repo, pull, comparison, head)
+        fixes = issues_db.fixed_by(conn, pull.id)
     counted = counting(rules.reviews, head, pull.author.name)
     required = rules.protection.checks if rules.protection else []
     return {
@@ -343,6 +345,7 @@ def show_pull(pool, storage, user, owner, name, *, number):
         ],
         "ended": None if is_open else {
             "by": pull.ended_by.name, "at": _time(pull.ended), "commit": pull.made},
+        "fixes": [issue._asdict() for issue in fixes],
     }
 
 
@@ -595,12 +598,14 @@ def settle(conn, repo, repo_id, tip):
     """Make the rows say what main says, after a merge that was cut off.
 
     `tip` is where main is. The caller holds main's lock, and commits. A plan whose commit
-    main reaches has happened: the row is finished and the move logged. Any other plan never
-    will, as nobody but its merge moves main to that commit, and that merge had the lock.
+    main reaches has happened: the row is finished, its issues are closed and the move is logged.
+    Any other plan never will, as nobody but its merge moves main to that commit, and that merge
+    had the lock.
     """
     for pull in pulls_db.planned(conn, repo_id):
         if _happened(repo, tip, pull):
             pulls_db.finish_merge(conn, pull.id)
+            issues_db.close_fixed(conn, pull.id, pull.ended_by.id)
             db.add_push(
                 conn, repo_id, pull.ended_by.id, refs.read_head(repo)[0], pull.base, pull.made,
                 False)
