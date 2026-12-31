@@ -18,6 +18,8 @@ Short = namedtuple("Short", "number title author state opened")
 Note = namedtuple("Note", "id user kind body pull created")  # pull: the number of the merged one
 Link = namedtuple("Link", "number title state")  # an issue or a pull request, seen from the other
 
+MENTION = re.compile(r"(?<!\w)#([1-9][0-9]{0,8})(?!\w)")  # "#12" in a text
+
 
 def next_number(conn, repo_id):
     """The number of the repo's next issue or pull request.
@@ -130,6 +132,16 @@ def close_fixed(conn, pull_id, user_id):
         " SELECT id, %(user)s, 'close', %(pull)s FROM mine",
         {"pull": pull_id, "user": user_id},
     )
+
+
+def kinds(conn, repo_id, numbers):
+    """{number: "issues" or "pulls"} for those of the numbers that this repo has given."""
+    return dict(conn.execute(
+        "SELECT number, 'issues' FROM issues WHERE repo_id = %(repo)s AND number = ANY(%(all)s)"
+        " UNION ALL"
+        " SELECT number, 'pulls' FROM pulls WHERE repo_id = %(repo)s AND number = ANY(%(all)s)",
+        {"repo": repo_id, "all": list(numbers)},
+    ).fetchall())
 
 
 def fixed_by(conn, pull_id):

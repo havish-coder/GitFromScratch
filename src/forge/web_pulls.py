@@ -17,7 +17,7 @@ from urllib.parse import quote
 
 from starlette.exceptions import HTTPException
 
-from forge import pulls, runs, web_read
+from forge import issues, issues_db, pulls, runs, web_read
 from forge.app import RANK
 from forge.storage import Rejected
 from forge.web_repo import file_diff, parameters, shown, when
@@ -44,6 +44,8 @@ REASONS = {  # what a refused form says, by the reason of the API
     "changes requested": "someone asks for changes",
     "approvals": "it needs more approvals",
     "checks": "a required check hasn't passed",
+    "closed": "this issue is already closed",
+    "open": "this issue is already open",
 }
 
 # at: the first arguments of the functions in pulls.py; base: "/owner/name"
@@ -61,6 +63,27 @@ def moment(text):
 def paragraphs(text):
     """A text of several lines, as it may stand on a page."""
     return "\n".join(shown(line.removesuffix("\r")) for line in text.split("\n"))
+
+
+def linker(here, texts):
+    """A function that cuts a text for the page into parts, [(text, address or None)], where
+    each #12 that this repo has is a link. `texts` are all the texts it will be asked for, so
+    that the database is asked once."""
+    numbers = {int(number) for text in texts for number in issues_db.MENTION.findall(text)}
+    kinds = issues.kinds(*here.at, numbers=numbers) if numbers else {}
+
+    def cut(text):
+        parts, end = [], 0
+        for found in issues_db.MENTION.finditer(text):
+            number = int(found[1])
+            if number in kinds:
+                parts.append((text[end:found.start()], None))
+                parts.append((found[0], f"{here.base}/{kinds[number]}/{number}"))
+                end = found.end()
+        parts.append((text[end:], None))
+        return [part for part in parts if part[0]]
+
+    return cut
 
 
 def typed_text(form, name):
@@ -97,6 +120,16 @@ def require_text(text):
         raise HTTPException(422, "write something first")
 
 
+def which(request, states):
+    """(state, before) of a list's address, or 404."""
+    query = parameters(request)
+    state = query.get(b"state", b"open").decode("latin-1")
+    before = query.get(b"before")
+    if state not in states or before and not re.fullmatch(rb"[1-9][0-9]{0,8}", before):
+        raise web_read.Missing("list")
+    return state, before and int(before)
+
+
 def may_write(here):
     return RANK[here.role] >= RANK["write"]
 
@@ -109,12 +142,8 @@ def plural(count, word):
 
 
 def listing(here, request):
-    query = parameters(request)
-    state = query.get(b"state", b"open").decode("latin-1")
-    before = query.get(b"before")
-    if state not in STATES or before and not re.fullmatch(rb"[1-9][0-9]{0,8}", before):
-        raise web_read.Missing("list")
-    found = pulls.list_pulls(*here.at, state=state, before=before and int(before))
+    state, before = which(request, STATES)
+    found = pulls.list_pulls(*here.at, state=state, before=before)
     page = here.base + "/pulls"
     rows = [
         {
@@ -184,6 +213,7 @@ def show(here, request, refused=(200, None), comment="", review="", verdict=""):
     pull = pulls.show_pull(*here.at, number=number)
     commits = pulls.pull_commits(*here.at, number=number)
     comments = pulls.list_comments(*here.at, number=number)["comments"]
+    link = linker(here, [pull["body"], *(said["body"] for said in comments + pull["reviews"])])
     page, head = f"{here.base}/pulls/{number}", pull["head"]
     main, source = shown(refs.read_head(here.folder)[0]), shown(pull["source"])
     is_open, is_author = pull["state"] == "open", pull["author"] == here.user.name
@@ -192,8 +222,14 @@ def show(here, request, refused=(200, None), comment="", review="", verdict=""):
     links = runs.check_links(*here.at, commit=head) if head else {}
     return "pull.html", refused[0], {
         "message": refused[1], "page": page, "number": number, "head": head,
-        "title": shown(pull["title"]), "body": paragraphs(pull["body"]), "state": pull["state"],
-        "author": pull["author"], "opened": moment(pull["opened"]),
+        "title": shown(pull["title"]), "body": link(paragraphs(pull["body"])),
+        "state": pull["state"], "author": pull["author"], "opened": moment(pull["opened"]),
+        "fixes": [
+            issue | {"title": shown(issue["title"]),
+                     "href": f"{here.base}/issues/{issue['number']}"}
+            for issue in pull["fixes"]
+        ],
+        "will_close": is_open and any(issue["state"] == "open" for issue in pull["fixes"]),
         "main": main, "source": source,
         "ended": pull["ended"] and pull["ended"] | {
             "at": moment(pull["ended"]["at"]),
@@ -219,7 +255,7 @@ def show(here, request, refused=(200, None), comment="", review="", verdict=""):
             for commit in commits["commits"]
         ],
         "more_commits": commits["more"],
-        "talk": talk(page, head, comments, pull["reviews"]),
+        "talk": talk(page, head, comments, pull["reviews"], link),
         "can_comment": head is not None,
         "can_review": is_open and head is not None and may_write(here) and not is_author,
         "can_merge": is_open and may_write(here) and not pull["blocked"],
@@ -238,7 +274,7 @@ def run_href(here, links, check):
     return f"{here.base}/runs/{number}" + (f"/{job}" if job else "")
 
 
-def talk(page, head, comments, reviews):
+def talk(page, head, comments, reviews, link):
     """Comments and each person's newest review, oldest first."""
     entries = []
     for comment in comments:
@@ -248,7 +284,7 @@ def talk(page, head, comments, reviews):
             "id": f"c{comment['id']}", "user": comment["user"], "said": "commented",
             "where": where, "href": where and not old and f"{page}/changes#c{comment['id']}",
             "mark": "outdated" if old and where else "on an older commit" if old else None,
-            "time": moment(comment["created"]), "body": paragraphs(comment["body"]),
+            "time": moment(comment["created"]), "body": link(paragraphs(comment["body"])),
         }))
     for review in reviews:
         mark = None
@@ -259,7 +295,7 @@ def talk(page, head, comments, reviews):
         entries.append((review["created"], {
             "id": f"r-{review['user']}", "user": review["user"], "said": SAID[review["verdict"]],
             "where": None, "href": None, "mark": mark, "time": moment(review["created"]),
-            "body": paragraphs(review["body"]),
+            "body": link(paragraphs(review["body"])),
         }))
     return [entry for _, entry in sorted(entries, key=lambda pair: pair[0])]
 
@@ -285,12 +321,13 @@ def changes_page(here, number, wanted, refused=(200, None), comment=""):
     bases = merge_bases(here.folder, main, head) if head else []
     files, found = [], False
     if len(bases) == 1:
-        threads = defaultdict(list)
+        threads, link = defaultdict(list), linker(here, [one["body"] for one in comments])
         for comment_ in comments:
             if comment_["path"] and comment_["commit"] == head:
                 threads[comment_["path"].encode(), comment_["side"], comment_["line"]].append({
                     "id": f"c{comment_['id']}", "user": comment_["user"],
-                    "time": moment(comment_["created"]), "body": paragraphs(comment_["body"])})
+                    "time": moment(comment_["created"]),
+                    "body": link(paragraphs(comment_["body"]))})
         for diff in web_read.changes(here.folder, bases[0], head):
             file, is_here = file_with_talk(page, diff, threads, wanted)
             files.append(file)

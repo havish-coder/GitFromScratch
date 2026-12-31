@@ -1,0 +1,48 @@
+{% extends "repo.html" %}
+{% import "texts.html" as texts %}
+{% block title %}{{ title }}, issue #{{ number }}{% endblock %}
+{% block main %}
+<h1><span class="name">{{ title }}</span> <span class="faint">#{{ number }}</span></h1>
+<div class="meta">
+  <span class="badge state-{{ state }}">{{ state }}</span>
+  <span><strong>{{ author }}</strong> opened this issue</span>
+  <span>{{ opened }}</span>
+</div>
+{% if message %}<p class="alert" role="alert">{{ message }}</p>{% endif %}
+{% if body %}<pre class="wrapped message">{{ texts.linked(body) }}</pre>{% endif %}
+
+{% if pulls %}
+<section class="panel" aria-labelledby="pulls">
+  <h2 id="pulls">Pull requests that fix it</h2>
+  <ul class="checks">{% for pull in pulls %}<li><a class="name" href="{{ pull.href }}">#{{ pull.number }} {{ pull.title }}</a> <span class="muted">{{ pull.state }}</span></li>{% endfor %}</ul>
+</section>
+{% endif %}
+
+<h2 class="part">Conversation</h2>
+{% if more %}<p class="muted">Older entries are not listed.</p>{% endif %}
+{% for note in notes %}
+<article class="said" id="{{ note.id }}">
+  <div class="file-head"><span><strong>{{ note.user }}</strong> {{ note.said }}{% if note.pull %} with <a href="{{ note.href }}">#{{ note.pull }}</a>{% endif %}</span><span class="muted">{{ note.time }}</span></div>
+  {% if note.body %}<pre class="wrapped">{{ texts.linked(note.body) }}</pre>{% endif %}
+</article>
+{% else %}
+<p class="muted">Nobody has said anything yet.</p>
+{% endfor %}
+
+<section class="panel" aria-labelledby="comment">
+  <h2 id="comment">Comment</h2>
+  <form class="stack" method="post" action="{{ page }}/comments">
+    <div>
+      <label for="comment-body">Your comment</label>
+      <textarea class="field" id="comment-body" name="body" rows="4" required>{{ comment }}</textarea>
+    </div>
+    <button class="button" type="submit">Comment</button>
+  </form>
+  {% if may_change %}
+  <div class="bar actions">
+    {% if state == "open" %}<form method="post" action="{{ page }}/close"><button class="button quiet" type="submit">Close issue</button></form>
+    {% else %}<form method="post" action="{{ page }}/reopen"><button class="button quiet" type="submit">Open it again</button></form>{% endif %}
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

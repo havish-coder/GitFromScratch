@@ -100,6 +100,13 @@ def _change(pool, storage, user, owner, name, number, kind, wanted):
         issues_db.change(conn, issue.id, user.id, kind)
 
 
+def kinds(pool, storage, user, owner, name, *, numbers):
+    """{number: "issues" or "pulls"}: what each number is in this repo. For links on pages."""
+    repo = find_access(pool, owner, name, user, "read").repo
+    with pool.connection() as conn:
+        return issues_db.kinds(conn, repo.id, numbers)
+
+
 # --- the routes ----------------------------------------------------------------
 
 

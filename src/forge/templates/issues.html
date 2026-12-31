@@ -1,0 +1,30 @@
+{% extends "repo.html" %}
+{% block title %}Issues of {{ repo.owner }}/{{ repo.name }}{% endblock %}
+{% block main %}
+<div class="bar heading">
+  <h1>Issues</h1>
+  <a class="button" href="{{ new_url }}">New issue</a>
+</div>
+<nav class="filter" aria-label="Which issues">
+  {% for name, href, current in states %}<a href="{{ href }}"{% if current %} aria-current="page"{% endif %}>{{ name|capitalize }}</a>{% endfor %}
+</nav>
+{% if rows %}
+<ul class="list">
+  {% for row in rows %}
+  <li class="row">
+    <div class="grow">
+      <a class="row-title name" href="{{ row.href }}">{{ row.title }}</a>
+      <div class="muted">#{{ row.number }} by {{ row.author }}, {{ row.opened }}</div>
+    </div>
+    <span class="badge state-{{ row.state }}">{{ row.state }}</span>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="muted">{{ "There are no issues here." if state == "all" else "There are no " ~ state ~ " issues here." }}</p>
+{% endif %}
+<p class="pager muted">
+  {% if newest %}<a href="{{ newest }}">Newest</a>{% endif %}
+  {% if older %}<a href="{{ older }}">Older issues</a>{% endif %}
+</p>
+{% endblock %}

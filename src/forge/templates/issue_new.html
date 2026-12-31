@@ -1,0 +1,18 @@
+{% extends "repo.html" %}
+{% block title %}New issue{% endblock %}
+{% block main %}
+<h1>New issue</h1>
+{% if message %}<p class="alert" role="alert">{{ message }}</p>{% endif %}
+<p class="muted">A bug, a task or a question about this repo.</p>
+<form class="stack" method="post" action="/{{ repo.owner }}/{{ repo.name }}/issues/new">
+  <div>
+    <label for="title">Title</label>
+    <input class="field" id="title" name="title" value="{{ title }}" maxlength="200" required>
+  </div>
+  <div>
+    <label for="body">What it is about</label>
+    <textarea class="field" id="body" name="body" rows="8">{{ body }}</textarea>
+  </div>
+  <button class="button" type="submit">Open issue</button>
+</form>
+{% endblock %}
