@@ -8,6 +8,7 @@ files.
 from tgit.repo import TgitError
 
 MAX_NUMBER = 10  # bytes of one size: 70 bits, far more than any file has
+BLOCK = 16  # equal stretches shorter than this are not looked for
 
 
 class BadDelta(TgitError):
@@ -67,3 +68,87 @@ def apply(base, delta):
     if len(out) != result_size:
         raise BadDelta("bad delta: the result is shorter than announced")
     return bytes(out)
+
+
+class Base:
+    """`data` prepared for being compared with: where each of its blocks starts. Only the
+    blocks at multiples of 16 are noted, each content once (its first place), so preparing
+    is O(len(data)) and a look-up never has a list of candidates to go through."""
+
+    def __init__(self, data):
+        self.data = data
+        last = min(len(data), 1 << 32) - BLOCK  # a copy names its start in 4 bytes
+        starts = range(last - last % BLOCK, -1, -BLOCK) if last >= 0 else ()
+        self.blocks = {data[at : at + BLOCK]: at for at in starts}
+
+
+def make(base, new, limit):
+    """A delta that turns base.data into `new`, shorter than `limit` bytes, or None.
+
+    One pass over `new`: where its next 16 bytes are a block of the base, the equal stretch
+    is stretched both ways and copied; all else is inserted. Any stretch of 31 equal bytes
+    holds a whole block. O(len(new)), whatever the bytes: a match is left behind for good,
+    and backwards it can only take what is not yet written.
+    """
+    data, look_up = base.data, base.blocks.get
+    out = bytearray(_size(len(data)) + _size(len(new)))
+    at = done = 0  # in `new`: where to look, and up to where `out` covers it
+    while at <= len(new) - BLOCK:
+        start = look_up(new[at : at + BLOCK])
+        if start is None:
+            at += 1
+            if len(out) + at - done >= limit:  # each inserted byte takes one at least
+                return None
+            continue
+        while start and at > done and data[start - 1] == new[at - 1]:
+            start, at = start - 1, at - 1
+        length = _equal(data, start, new, at)
+        _insert(out, new[done:at])
+        _copy(out, start, length)
+        at = done = at + length
+        if len(out) >= limit:
+            return None
+    _insert(out, new[done:])
+    return bytes(out) if len(out) < limit else None
+
+
+def _equal(a, i, b, j):
+    """How many bytes are the same from a[i] and b[j] on: ever longer slices, then shorter."""
+    most = min(len(a) - i, len(b) - j)
+    found, step = 0, BLOCK
+    while found < most:
+        step = min(step, most - found)
+        if a[i + found : i + found + step] == b[j + found : j + found + step]:
+            found, step = found + step, step * 2
+        elif step == 1:
+            break
+        else:
+            step //= 2
+    return found
+
+
+def _size(number):
+    out = bytearray()
+    while number > 127:
+        out.append(number & 127 | 128)
+        number >>= 7
+    out.append(number)
+    return bytes(out)
+
+
+def _insert(out, data):
+    for at in range(0, len(data), 127):
+        piece = data[at : at + 127]
+        out.append(len(piece))
+        out += piece
+
+
+def _copy(out, start, length):
+    """Copy instructions of at most 64 KiB each, zero bytes of start and length left out."""
+    while length:
+        size = min(length, 0x10000)  # which is written as no size at all
+        args = start.to_bytes(4, "little") + (size & 0xFFFF).to_bytes(3, "little")
+        code = 128 | sum(1 << bit for bit, byte in enumerate(args) if byte)
+        out.append(code)
+        out += bytes(byte for byte in args if byte)
+        start, length = start + size, length - size

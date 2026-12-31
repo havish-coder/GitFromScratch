@@ -457,13 +457,14 @@ Skipped as a separate step at the user's request. Depth is calibrated during eac
 2. **Packs replace our stream** of ADR-015, choice 3. Routes, wants and haves stay.
 3. **A received pack with 100 objects or more is kept as it is.** A smaller one is unpacked into loose objects.
 4. **`gc` is started by hand and never deletes an object,** only its second copy.
-5. **No lock for `gc`.** It deletes only what it has just packed and read back, and readers look again before they say "not found".
+5. **No lock for `gc`.** It deletes only what it has just packed and read back, and readers look again before they say "not found". Each pack gets a random name that was never used before, not its checksum as in Git, and a `.keep` file holds it until everything old is deleted.
 6. **Our own limits for what comes over the network:** 50 deltas in a chain, and no delta for objects over 4 MiB.
 
 **Why.**
 - Choice 1: real Git can check every byte, as with loose objects (ADR-003).
 - Choice 3: one new file for each push would soon give hundreds of packs to search through, and thousands of new files are what makes a clone slow. Git draws the line at 100 too.
 - Choice 4: the antivirus has already taken a file of this project. One pack holds everything, so nobody should get one without asking.
+- Choice 5: with a name made from the content, two `gc` at once could write a pack of the same name, and one would delete the other's new pack. The same happens with a real `git gc` beside ours, which does name packs by content: there the `.keep` helps, because Git respects it. We made both happen in trials: all objects were gone. A lock would only stop our own `gc`, not Git's, and one left by a crash would have to be removed by hand.
 - Choice 6: to rebuild a chain, its objects have to be in memory together. Together with the limits of M5, a small push can't fill the server's memory.
 
 **Trade-off.**
