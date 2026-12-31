@@ -448,6 +448,29 @@ Skipped as a separate step at the user's request. Depth is calibrated during eac
 - No `pip install` in a job: every tool has to be in the image.
 - A container shares the kernel with others. It is a strong fence, not a perfect one.
 
+## ADR-020: Packfiles and deltas (2026-12-30, M5b plan)
+
+**Context.** Every object was a file of its own. On this computer 1,500 small ones take 10 seconds to write, because the antivirus looks at each new file, and 23 seconds to read for the first time. In one file it is 0.03 and 0.02 seconds. ADR-004 put packs into version 1. The interfaces are in `docs/contracts/m5b.md`.
+
+**Decision.**
+1. **Git's own formats,** pack version 2 and index version 2.
+2. **Packs replace our stream** of ADR-015, choice 3. Routes, wants and haves stay.
+3. **A received pack with 100 objects or more is kept as it is.** A smaller one is unpacked into loose objects.
+4. **`gc` is started by hand and never deletes an object,** only its second copy.
+5. **No lock for `gc`.** It deletes only what it has just packed and read back, and readers look again before they say "not found".
+6. **Our own limits for what comes over the network:** 50 deltas in a chain, and no delta for objects over 4 MiB.
+
+**Why.**
+- Choice 1: real Git can check every byte, as with loose objects (ADR-003).
+- Choice 3: one new file for each push would soon give hundreds of packs to search through, and thousands of new files are what makes a clone slow. Git draws the line at 100 too.
+- Choice 4: the antivirus has already taken a file of this project. One pack holds everything, so nobody should get one without asking.
+- Choice 6: to rebuild a chain, its objects have to be in memory together. Together with the limits of M5, a small push can't fill the server's memory.
+
+**Trade-off.**
+- An unreachable object is never freed.
+- An old tgit can't talk to a new server. Both members update at the same time.
+- Finding deltas in plain Python is slow, so we compare each object with a few others only. In a trial our packs were as small as Git's.
+
 ## ADR-030: Tests run on GitHub for every push and pull request (2026-12-24, HANDOVER task 1)
 
 **Context.** Two members change the code. Until now the tests ran only when somebody started them, and the result depended on that computer: an older Git (2.47) made 46 tests fail, and Windows without long paths made 3 fail.

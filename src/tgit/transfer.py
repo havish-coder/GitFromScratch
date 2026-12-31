@@ -100,15 +100,20 @@ def missing(repo, wants, haves):
 # --- the stream ----------------------------------------------------------------
 
 
+def _compressed(repo, oid):
+    """The object as one zlib stream: a loose file as it is, a packed object anew."""
+    try:
+        return read_file(objects._object_path(repo, oid))
+    except FileNotFoundError:  # in a pack, perhaps since a gc just now
+        return zlib.compress(objects._with_header(*objects.read_object(repo, oid)))
+
+
 def pack(repo, oids):
-    """Yield the stream of these objects, as stored, holding one at a time."""
+    """Yield the stream of these objects, holding one at a time."""
     yield MAGIC
     count = 0
     for oid in oids:
-        try:
-            data = read_file(objects._object_path(repo, oid))
-        except FileNotFoundError:
-            raise TgitError(f"object not found: {oid}") from None
+        data = _compressed(repo, oid)
         yield bytes.fromhex(oid) + len(data).to_bytes(4, "big")
         yield data
         count += 1
@@ -209,7 +214,7 @@ def receive(repo, file, wants, tips, limits):
         if oid in seen:
             raise BadStream(f"repeated object: {oid}")
         seen.add(oid)
-        if objects._object_path(repo, oid).exists():
+        if objects.has(repo, oid):
             objects.read_object(repo, oid)  # never rest on a damaged copy
         try:
             if kind == "tree":
@@ -227,7 +232,7 @@ def receive(repo, file, wants, tips, limits):
     file.seek(start)
     new = 0
     for oid, kind, data in _records(file, limits):
-        was_there = objects._object_path(repo, oid).exists()
+        was_there = objects.has(repo, oid)
         write_object(repo, kind, data)
         new += not was_there
     return new
