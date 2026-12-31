@@ -18,8 +18,8 @@ One extra is one pull request: issues, squash merge, webhooks. Then secrets and 
 
 The rules are in `docs/contracts/m9-issues.md`, the reasons in ADR-033.
 
-1. The plan: contract, ADR-033, and the shared notes brought up to date.
-2. The tables, one row of numbers for issues and pull requests, and the API.
+1. Done: the plan: contract, ADR-033, and the shared notes brought up to date.
+2. Done: the tables, one row of numbers for issues and pull requests, and the API.
 3. `Fixes #12`: reading it, and closing the issues at the merge, also after a crash.
 4. The pages: tab "Issues", the list, one issue, a new one, and `#12` as a link.
 5. The story as a test, and learning note 16.

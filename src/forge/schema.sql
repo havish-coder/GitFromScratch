@@ -57,8 +57,8 @@ CREATE TABLE IF NOT EXISTS pushes (
 );
 
 -- Pull requests. The files decide: if a branch and a row disagree about a merge, the
--- branch is right and the row is corrected. A number is the repo's highest plus one; rows
--- are never deleted, so none is used twice.
+-- branch is right and the row is corrected. A number is the highest of the repo's pull
+-- requests and issues plus one; rows are never deleted, so none is used twice.
 CREATE TABLE IF NOT EXISTS pulls (
     id        bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     repo_id   bigint      NOT NULL REFERENCES repos,
@@ -281,3 +281,38 @@ CREATE UNIQUE INDEX IF NOT EXISTS deployments_queued ON deployments (repo_id, st
 -- Apart from the queued ones: a release that waits for an approval must not block a rollback.
 CREATE UNIQUE INDEX IF NOT EXISTS deployments_waiting ON deployments (repo_id, stage)
     WHERE state = 'waiting';
+
+-- Issues. They share their numbers with pull requests, so #12 means one thing in a repo.
+CREATE TABLE IF NOT EXISTS issues (
+    id        bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    repo_id   bigint      NOT NULL REFERENCES repos,
+    number    integer     NOT NULL CHECK (number > 0),  -- shared with pulls
+    author_id bigint      NOT NULL REFERENCES users,
+    title     text        NOT NULL,
+    body      text        NOT NULL,
+    state     text        NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'closed')),
+    opened    timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (repo_id, number)
+);
+
+-- What was said and done, in order. Rows are only added.
+CREATE TABLE IF NOT EXISTS issue_notes (
+    id       bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    issue_id bigint      NOT NULL REFERENCES issues,
+    user_id  bigint      NOT NULL REFERENCES users,
+    kind     text        NOT NULL CHECK (kind IN ('comment', 'close', 'reopen')),
+    body     text        NOT NULL DEFAULT '',
+    pull_id  bigint      REFERENCES pulls,  -- the merge that closed it, else null
+    created  timestamptz NOT NULL DEFAULT now(),
+    CHECK (pull_id IS NULL OR kind = 'close'),
+    CHECK (kind = 'comment' OR body = '')
+);
+CREATE INDEX IF NOT EXISTS issue_notes_issue ON issue_notes (issue_id);
+
+-- Which issues a pull request closes when it is merged.
+CREATE TABLE IF NOT EXISTS fixes (
+    pull_id  bigint NOT NULL REFERENCES pulls,
+    issue_id bigint NOT NULL REFERENCES issues,
+    PRIMARY KEY (pull_id, issue_id)
+);
+CREATE INDEX IF NOT EXISTS fixes_issue ON fixes (issue_id);

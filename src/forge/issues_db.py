@@ -1,0 +1,93 @@
+"""The SQL of issues: the rows and their notes, and the numbers shared with pull requests.
+
+Invariants: as in db.py, a function takes an open connection and never commits. An issue's
+state and the note about its change are written together. The database can't compare the
+numbers of two tables, so `next_number` is the only place that gives one.
+"""
+
+from collections import namedtuple
+
+Issue = namedtuple("Issue", "id number author title body state opened")  # author: the name
+Short = namedtuple("Short", "number title author state opened")
+Note = namedtuple("Note", "id user kind body pull created")  # pull: the number of the merged one
+
+
+def next_number(conn, repo_id):
+    """The number of the repo's next issue or pull request.
+
+    The repo's row stays locked until the transaction ends. That is a statement of its own: a
+    statement sees the rows as they were when it began, so only the next one sees the number
+    of whoever had the lock before. NO KEY, because the push log only needs the repo to stay.
+    """
+    conn.execute("SELECT 1 FROM repos WHERE id = %s FOR NO KEY UPDATE", (repo_id,))
+    return conn.execute(
+        "SELECT coalesce(max(number), 0) + 1 FROM ("
+        " SELECT number FROM issues WHERE repo_id = %(repo)s"
+        " UNION ALL SELECT number FROM pulls WHERE repo_id = %(repo)s) taken",
+        {"repo": repo_id},
+    ).fetchone()[0]
+
+
+def add_issue(conn, repo_id, author_id, title, body):
+    """The new issue's number."""
+    number = next_number(conn, repo_id)
+    conn.execute(
+        "INSERT INTO issues (repo_id, number, author_id, title, body) VALUES (%s, %s, %s, %s, %s)",
+        (repo_id, number, author_id, title, body),
+    )
+    return number
+
+
+def find_issue(conn, repo_id, number, lock=False):
+    """The Issue, or None. With `lock` nobody else changes it until the transaction ends."""
+    row = conn.execute(
+        "SELECT issues.id, number, users.name, title, body, state, opened"
+        " FROM issues JOIN users ON users.id = author_id WHERE repo_id = %s AND number = %s"
+        + (" FOR NO KEY UPDATE OF issues" if lock else ""),
+        (repo_id, number),
+    ).fetchone()
+    return row and Issue(*row)
+
+
+def list_issues(conn, repo_id, state, before, limit):
+    """At most `limit` Shorts, newest first: those with this state ("all": any), and with a
+    number below `before` unless it is None."""
+    rows = conn.execute(
+        "SELECT number, title, users.name, state, opened"
+        " FROM issues JOIN users ON users.id = author_id"
+        " WHERE repo_id = %(repo)s AND %(state)s IN (state, 'all')"
+        "   AND (%(before)s::integer IS NULL OR number < %(before)s::integer)"
+        " ORDER BY number DESC LIMIT %(limit)s",
+        {"repo": repo_id, "state": state, "before": before, "limit": limit},
+    ).fetchall()
+    return [Short(*row) for row in rows]
+
+
+def add_note(conn, issue_id, user_id, kind, body=""):
+    row = conn.execute(
+        "INSERT INTO issue_notes (issue_id, user_id, kind, body) VALUES (%s, %s, %s, %s)"
+        " RETURNING id, (SELECT name FROM users WHERE users.id = user_id), kind, body,"
+        "   NULL::integer, created",
+        (issue_id, user_id, kind, body),
+    ).fetchone()
+    return Note(*row)
+
+
+def notes_of(conn, issue_id, limit):
+    """The newest `limit` Notes, in the order they were written."""
+    rows = conn.execute(
+        "SELECT note.id, users.name, kind, note.body, pulls.number, note.created"
+        " FROM issue_notes note JOIN users ON users.id = user_id"
+        " LEFT JOIN pulls ON pulls.id = pull_id"
+        " WHERE issue_id = %s ORDER BY note.id DESC LIMIT %s",
+        (issue_id, limit),
+    ).fetchall()
+    return [Note(*row) for row in reversed(rows)]
+
+
+def change(conn, issue_id, user_id, kind):
+    """Close it or open it again, with the note. The caller holds the issue and has looked
+    whether that makes sense."""
+    state = {"close": "closed", "reopen": "open"}[kind]
+    conn.execute("UPDATE issues SET state = %s WHERE id = %s", (state, issue_id))
+    add_note(conn, issue_id, user_id, kind)

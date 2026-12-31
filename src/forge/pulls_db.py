@@ -7,6 +7,7 @@ closed pull request never changes again: every UPDATE here asks for an open one.
 from collections import namedtuple
 
 from forge.db import Taken, User
+from forge.issues_db import next_number
 from forge.protection import Protection
 
 # author and ended_by are Users. For an open one, ended_by, base, head and made are the
@@ -42,19 +43,12 @@ def _pull(row):
 
 
 def add_pull(conn, repo_id, author_id, source, title, body):
-    """The new Pull, or Taken if the source already has an open one.
-
-    The repo's row is locked first, by a statement of its own: a statement sees the rows as
-    they were when it began, so only the next one sees the number of whoever had the lock
-    before. NO KEY, because the push log only needs the repo to stay there.
-    """
-    conn.execute("SELECT 1 FROM repos WHERE id = %s FOR NO KEY UPDATE", (repo_id,))
+    """The new Pull, or Taken if the source already has an open one."""
     row = conn.execute(
         "INSERT INTO pulls (repo_id, number, author_id, source, title, body)"
-        " SELECT %(repo)s, coalesce(max(number), 0) + 1, %(author)s, %(source)s, %(title)s,"
-        "   %(body)s FROM pulls WHERE repo_id = %(repo)s"
+        " VALUES (%s, %s, %s, %s, %s, %s)"
         " ON CONFLICT (repo_id, source) WHERE state = 'open' DO NOTHING RETURNING number",
-        {"repo": repo_id, "author": author_id, "source": source, "title": title, "body": body},
+        (repo_id, next_number(conn, repo_id), author_id, source, title, body),
     ).fetchone()
     if row is None:
         raise Taken(source)
