@@ -1,4 +1,5 @@
-"""The workflow engine: it turns events into runs and notices dead runners.
+"""The workflow engine: it turns events into runs, green commits of main into releases, and
+notices dead runners and deployers.
 
 The invariant: a round may be repeated after a crash at any point. Runs are asked for more
 often than needed (by events, and again by looking at the branches), the database keeps one
@@ -11,7 +12,7 @@ from datetime import timedelta
 
 import psycopg
 
-from forge import cron, jobs_db, workflow
+from forge import cron, deploys, deploys_db, jobs_db, workflow
 from forge.workflow import BadWorkflow
 from tgit import refs
 from tgit.repo import TgitError
@@ -35,6 +36,7 @@ class Engine:
         self.pool, self.storage = pool, storage
         self.last_round = self.last_look = None  # database times
         self._looked = {}  # (repo id, branch): the commit
+        self._unreadable = {}  # repo id: the commit whose deploy.yml is already in the log
         self._stop = threading.Event()
 
     def run(self, stop):
@@ -46,7 +48,8 @@ class Engine:
 
     def round(self):
         """Each part runs also if the one before it failed."""
-        for part in (self._gap, self._events, self._look, self._schedules, self._dead):
+        for part in (self._gap, self._events, self._look, self._schedules, self._dead,
+                     self._releases):
             if self._stop.is_set():
                 return
             try:
@@ -63,6 +66,7 @@ class Engine:
             now = self._now(conn)
             if self.last_round is None or now - self.last_round > GAP:
                 jobs_db.forgive(conn)
+                deploys_db.forgive(conn)
         self.last_round = now  # only once that is committed
 
     def _dead(self):
@@ -70,19 +74,38 @@ class Engine:
             # If `_gap` just failed after a pause, forgiving has to come first.
             if self.last_round is not None and self._now(conn) - self.last_round <= GAP:
                 jobs_db.dead_jobs(conn)
+                deploys_db.silent(conn)
+
+    # --- releases ------------------------------------------------------------------
+
+    def _releases(self):
+        """The newest commit of main becomes a release once its workflows have succeeded."""
+        with self.pool.connection() as conn:
+            repos = conn.execute(
+                "SELECT repo_id FROM targets WHERE is_on ORDER BY repo_id").fetchall()
+        for (repo_id,) in repos:
+            if self._stop.is_set():
+                return
+            commit = None
+            try:
+                folder = self.storage.folder(repo_id)
+                commit = deploys.newest(folder)
+                with self.pool.connection() as conn:
+                    if not deploys.is_release(conn, repo_id, commit):
+                        made, why = deploys.candidate(conn, folder, repo_id, commit)
+                        if why is None:
+                            deploys_db.add_release(conn, repo_id, commit, made)
+            except psycopg.OperationalError:
+                raise
+            except Exception as error:
+                if self._unreadable.get(repo_id, "") != commit:  # not again every second
+                    self._unreadable[repo_id] = commit
+                    _report(f"release of repo {repo_id}", error)
 
     # --- runs --------------------------------------------------------------------
 
     def _read(self, folder, commit):
-        """{file name: its Workflow or BadWorkflow} of a commit."""
-        found = workflow.files(folder, commit)
-        for name, data in found.items():
-            if isinstance(data, bytes):
-                try:
-                    found[name] = workflow.read(data, name)
-                except BadWorkflow as bad:
-                    found[name] = bad
-        return found
+        return workflow.read_all(folder, commit)
 
     def _create(self, conn, repo_id, found, triggers, branch, commit, user_id):
         """One run for each file that matches a trigger. What a bad file's triggers are

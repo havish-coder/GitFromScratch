@@ -217,3 +217,67 @@ CREATE TABLE IF NOT EXISTS schedules (
     next     timestamptz NOT NULL,
     PRIMARY KEY (repo_id, workflow, cron)
 );
+
+-- Deployment (contract m8.md, section 2).
+CREATE TABLE IF NOT EXISTS deployers (
+    id         bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    name       text        NOT NULL UNIQUE,
+    token_hash text        NOT NULL UNIQUE,
+    created    timestamptz NOT NULL DEFAULT now(),
+    seen       timestamptz
+);
+
+-- A repo has a row once deployment was turned on. The row stays, so its ports stay too.
+CREATE TABLE IF NOT EXISTS targets (
+    repo_id   bigint  PRIMARY KEY REFERENCES repos,
+    slot      integer NOT NULL UNIQUE CHECK (slot BETWEEN 0 AND 9),  -- ports 8001 + 10 * slot and up, on 127.0.0.2
+    is_on     boolean NOT NULL,
+    automatic boolean NOT NULL DEFAULT false                         -- prod without an approval
+);
+
+CREATE TABLE IF NOT EXISTS releases (
+    id       bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    repo_id  bigint      NOT NULL REFERENCES repos,
+    number   integer     NOT NULL CHECK (number > 0),
+    commit   text        NOT NULL CHECK (commit ~ '^[0-9a-f]{40}$'),
+    config   jsonb,                          -- what deploy.yml said
+    error    text,                           -- why it can't be used; then there are no deployments
+    image_id text        CHECK (image_id ~ '^sha256:[0-9a-f]{64}$'),   -- set once, by the build
+    created  timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (repo_id, number),
+    UNIQUE (repo_id, commit),
+    UNIQUE (repo_id, id),                    -- for the reference below
+    CHECK ((config IS NULL) = (error IS NOT NULL))
+);
+
+CREATE TABLE IF NOT EXISTS deployments (
+    id          bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    repo_id     bigint      NOT NULL REFERENCES repos,
+    release_id  bigint      NOT NULL,
+    stage       text        NOT NULL CHECK (stage IN ('build', 'dev', 'qa', 'uat', 'prod')),
+    kind        text        NOT NULL CHECK (kind IN ('next', 'again', 'rollback')),
+    state       text        NOT NULL CHECK (state IN
+                ('waiting', 'queued', 'running', 'success', 'failure', 'cancelled')),
+    user_id     bigint      REFERENCES users,  -- who approved it or asked for it, else null
+    reason      text,                          -- why it failed or was cancelled, in words
+    log         bytea       NOT NULL DEFAULT '',   -- a program's output may hold any byte
+    tries       integer     NOT NULL DEFAULT 0,
+    deployer_id bigint      REFERENCES deployers,
+    key_hash    text,
+    alive       timestamptz,
+    used        interval    NOT NULL DEFAULT '0',  -- running time of this try, without gaps
+    created     timestamptz NOT NULL DEFAULT now(),
+    started     timestamptz,
+    ended       timestamptz,
+    FOREIGN KEY (repo_id, release_id) REFERENCES releases (repo_id, id),  -- never another repo's
+    CHECK (state <> 'waiting' OR stage = 'prod'),
+    CHECK (state <> 'running' OR (key_hash IS NOT NULL AND alive IS NOT NULL)),
+    CHECK ((ended IS NOT NULL) = (state IN ('success', 'failure', 'cancelled')))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS deployments_running ON deployments (repo_id, stage)
+    WHERE state = 'running';
+CREATE UNIQUE INDEX IF NOT EXISTS deployments_queued ON deployments (repo_id, stage)
+    WHERE state = 'queued';
+-- Apart from the queued ones: a release that waits for an approval must not block a rollback.
+CREATE UNIQUE INDEX IF NOT EXISTS deployments_waiting ON deployments (repo_id, stage)
+    WHERE state = 'waiting';

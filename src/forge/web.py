@@ -18,7 +18,7 @@ from starlette.exceptions import HTTPException
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 from starlette.routing import Route
 
-from forge import auth, db, web_db, web_pulls, web_read, web_repo, web_runs
+from forge import auth, db, web_db, web_deploys, web_pulls, web_read, web_repo, web_runs
 from forge.app import FAULTS, RANK, find_access, read_body
 from tgit.repo import TgitError
 
@@ -301,10 +301,10 @@ def create_pages(pool, storage):
     def history(folder, base, request):
         return web_repo.history(folder, base, request, PAGE)
 
-    # --- pull requests, rules and runs -------------------------------------------
+    # --- pull requests, rules, runs and deployments ------------------------------
 
     def pull_answer(found, tab, page, *sent):
-        """What web_pulls or web_runs made: a page, or the address to go to."""
+        """What web_pulls, web_runs or web_deploys made: a page, or the address to go to."""
         repo = found.repo
         here = web_pulls.Here(
             (pool, storage, found.user, repo.owner, repo.name), found.user, found.role,
@@ -434,6 +434,21 @@ def create_pages(pool, storage):
                  pull_action("write", web_runs.run_again, "actions")),
             post("/{owner}/{name}/runs/{number}/cancel",
                  pull_action("write", web_runs.cancel, "actions")),
+            Route("/{owner}/{name}/deployments",
+                  pull_page("read", web_deploys.overview, "deployments")),
+            Route("/{owner}/{name}/deployments/{number}",
+                  pull_page("read", web_deploys.show, "deployments")),
+            *(
+                post(f"/{{owner}}/{{name}}/{path}", pull_action(needed, act, "deployments"))
+                for path, needed, act in [
+                    ("deployments/settings", "admin", web_deploys.settings),
+                    ("deployments/{number}/approve", "admin", web_deploys.approve),
+                    ("deployments/{number}/reject", "admin", web_deploys.reject),
+                    # For prod, deploys.py asks for more than this.
+                    ("deployments/{number}/again", "write", web_deploys.again),
+                    ("environments/{stage}/rollback", "write", web_deploys.rollback),
+                ]
+            ),
         ],
     )
     pages.router.redirect_slashes = False

@@ -276,7 +276,9 @@ def _check_renames(tracked, found):
 def new_entry(file, oid):
     """The entry for `file` as it is on disk now, holding blob `oid`."""
     stat = file.stat()
-    return Entry(oid, stat.st_size, stat.st_birthtime_ns, stat.st_mtime_ns)
+    # Linux has no time of birth here; Git itself uses the time of the last change there.
+    born = getattr(stat, "st_birthtime_ns", stat.st_ctime_ns)
+    return Entry(oid, stat.st_size, born, stat.st_mtime_ns)
 
 
 def add(repo, cwd, args):

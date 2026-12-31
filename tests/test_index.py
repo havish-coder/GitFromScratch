@@ -703,3 +703,16 @@ def test_an_index_that_is_being_replaced_is_read_again(command, tgit, scratch, m
     monkeypatch.setattr(io, "open", briefly_blocked)
     assert ok(tgit(scratch, *command)) == expected
     assert len(blocked) == 3
+
+
+def test_without_a_time_of_birth_the_time_of_change_counts():
+    """As on Linux, where Python doesn't give the first one."""
+    from types import SimpleNamespace
+
+    from tgit.index import new_entry
+
+    times = SimpleNamespace(st_size=5, st_ctime_ns=11, st_mtime_ns=12)
+    entry = new_entry(SimpleNamespace(stat=lambda: times), "a" * 40)
+    assert (entry.size, entry.ctime_ns, entry.mtime_ns) == (5, 11, 12)
+    times.st_birthtime_ns = 10
+    assert new_entry(SimpleNamespace(stat=lambda: times), "a" * 40).ctime_ns == 10

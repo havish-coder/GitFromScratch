@@ -1,0 +1,30 @@
+{% extends "repo.html" %}
+{% block title %}Release {{ number }}: {{ stage }}{% endblock %}
+{% block main %}
+<p class="back"><a href="{{ list }}">All deployments</a></p>
+<h1>Release {{ number }}: {{ stage }} <span class="badge run-{{ state }}">{{ state }}</span></h1>
+<div class="meta">
+  <span>commit {% if commit_href %}<a class="hash" href="{{ commit_href }}">{{ short }}</a>{% else %}<span class="hash">{{ short }}</span>{% endif %}</span>
+  <span>{{ created }}</span>
+  {% if by %}<span>{{ by }}</span>{% endif %}
+  {% if took %}<span>took {{ took }}</span>{% endif %}
+  {% if tries > 1 %}<span>try {{ tries }}</span>{% endif %}
+</div>
+{% if message %}<p class="alert" role="alert">{{ message }}</p>{% endif %}
+{% if reason %}<p class="alert">{{ reason }}</p>{% endif %}
+{% if nobody %}{% include "no_deployer.html" %}{% endif %}
+{% if again or approve or reject %}
+<div class="bar actions">
+  {% if approve %}<form method="post" action="{{ href }}/approve"><button class="button" type="submit">Approve</button></form>{% endif %}
+  {% if reject %}<form method="post" action="{{ href }}/reject"><button class="button quiet" type="submit">Reject</button></form>{% endif %}
+  {% if again %}<form method="post" action="{{ href }}/again"><button class="button" type="submit">Try again</button></form>{% endif %}
+</div>
+{% endif %}
+<h2 class="part">Log</h2>
+{% if log %}
+<pre class="log">
+{{ log }}</pre>
+{% else %}
+<p class="muted">There is no log yet.</p>
+{% endif %}
+{% endblock %}

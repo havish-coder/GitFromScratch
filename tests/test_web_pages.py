@@ -119,6 +119,11 @@ def check_page(reply, status=200):
         if node.tag == "img":
             assert node.attrs.get("src", "").startswith("/static/"), node.attrs
         for name in URL_ATTRS:
+            # The one way out: a link to a deployed app (m8.md, section 7). Nothing is loaded.
+            if (node.tag, name) == ("a", "href") and re.fullmatch(
+                    r"http://127\.0\.0\.2:80\d\d/", node.attrs.get(name, "")):
+                assert node.attrs.get("rel") == "noreferrer"
+                continue
             url = urlsplit(node.attrs.get(name, "").strip())
             assert (url.scheme, url.netloc) == ("", ""), f"{name}={node.attrs[name]!r}"
     return reply

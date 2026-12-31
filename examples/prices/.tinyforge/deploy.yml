@@ -1,0 +1,9 @@
+image: tinyforge/job
+start: python -m prices.serve
+port: 8000
+smoke: /health
+settings:
+  dev:
+    GREETING: "Development: anything may break here."
+  prod:
+    GREETING: "Welcome! What may a house cost?"

@@ -304,3 +304,8 @@ h1 .badge { font: 600 16px/1.5 var(--body); text-shadow: none; vertical-align: m
 /* long lines wrap inside the box, so the page never scrolls sideways */
 .log { border: 1px solid var(--line); background: var(--ground); white-space: pre-wrap; overflow-wrap: anywhere; }
 .log-step { color: var(--yellow); font-weight: 500; }
+
+/* --- deployments ------------------------------------------------------------- */
+
+.stage { flex: 0 0 64px; font: 600 20px/1.3 var(--head); }
+.approval { border-color: var(--yellow); }
