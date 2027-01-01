@@ -1,4 +1,5 @@
 {% extends "repo.html" %}
+{% import "texts.html" as texts %}
 {% block title %}{{ title }}, pull request #{{ number }}{% endblock %}
 {% block main %}
 <h1><span class="name">{{ title }}</span> <span class="faint">#{{ number }}</span></h1>
@@ -12,7 +13,7 @@
   <a href="{{ page }}/changes">Changes</a>
 </nav>
 {% if message %}<p class="alert" role="alert">{{ message }}</p>{% endif %}
-{% if body %}<pre class="wrapped message">{{ body }}</pre>{% endif %}
+{% if body %}<pre class="wrapped message">{{ texts.linked(body) }}</pre>{% endif %}
 
 <section class="panel" aria-labelledby="merge">
   {% if ended %}
@@ -43,6 +44,10 @@ tgit merge origin/{{ main }}</pre>
   <h3>Checks</h3>
   <ul class="checks">{% for check in checks %}<li>{% if check.href %}<a class="name" href="{{ check.href }}">{{ check.name }}</a>{% else %}<span class="name">{{ check.name }}</span>{% endif %} <span class="check-{{ check.state }}">{{ check.state }}</span>{% if check.required %} <span class="muted">(required)</span>{% endif %}</li>{% endfor %}</ul>
   {% endif %}
+  {% if fixes %}
+  <h3>{{ "Merging this closes" if will_close else "Issues it fixes" }}</h3>
+  <ul class="checks">{% for issue in fixes %}<li><a class="name" href="{{ issue.href }}">#{{ issue.number }} {{ issue.title }}</a> <span class="muted">{{ issue.state }}</span></li>{% endfor %}</ul>
+  {% endif %}
   {% if can_merge or can_close %}
   <div class="bar actions">
     {% if can_merge %}<form method="post" action="{{ page }}/merge"><input type="hidden" name="head" value="{{ head }}"><button class="button" type="submit">Merge into {{ main }}</button></form>{% endif %}
@@ -69,7 +74,7 @@ tgit merge origin/{{ main }}</pre>
 {% for entry in talk %}
 <article class="said" id="{{ entry.id }}">
   <div class="file-head"><span><strong>{{ entry.user }}</strong> {{ entry.said }}{% if entry.where %} on {% if entry.href %}<a class="name" href="{{ entry.href }}">{{ entry.where }}</a>{% else %}<span class="name">{{ entry.where }}</span>{% endif %}{% endif %}{% if entry.mark %} <span class="mark">{{ entry.mark }}</span>{% endif %}</span><span class="muted">{{ entry.time }}</span></div>
-  {% if entry.body %}<pre class="wrapped">{{ entry.body }}</pre>{% endif %}
+  {% if entry.body %}<pre class="wrapped">{{ texts.linked(entry.body) }}</pre>{% endif %}
 </article>
 {% else %}
 <p class="muted">Nobody has said anything yet.</p>

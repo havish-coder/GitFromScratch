@@ -46,7 +46,7 @@ def add_run(conn, repo_id, file, workflow, trigger, branch, commit, user_id, aga
     return its id, or None if the unique indexes say that there is one already.
 
     The number is the repo's highest plus one, read under the lock of the repos row, by a
-    statement of its own (see pulls_db.add_pull).
+    statement of its own (see issues_db.next_number).
     """
     bad = isinstance(workflow, BadWorkflow)
     reports = trigger in ("push", "pull request")

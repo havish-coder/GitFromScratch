@@ -169,11 +169,12 @@ def test_the_tables_accept(conn, rows, statement):
 
 
 def test_a_database_from_before_gets_the_new_tables(pool, shared):
+    tables = [*TABLES, "issues", "issue_notes", "fixes"]  # the last three came with M9
     with pool.connection() as conn:
-        conn.execute(f"DROP TABLE {', '.join(TABLES)}")
+        conn.execute(f"DROP TABLE {', '.join(tables)}")
     db.create_schema(pool)
     with pool.connection() as conn:
-        assert [count(conn, table) for table in TABLES] == [0] * 5
+        assert [count(conn, table) for table in tables] == [0] * len(tables)
         assert db.find_user(conn, "ada") == (shared.ada, HASH)
 
 

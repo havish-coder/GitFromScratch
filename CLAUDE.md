@@ -32,7 +32,7 @@ Finding and reading files goes to Haiku agents (`search`, `grep`, `docs`); the m
 
 ## Current milestone
 
-**M7: workflow engine (member 1).** Contract `docs/contracts/m7.md`, decisions ADR-018 and ADR-019. M6 is done and merged into main: web pages (ADR-017, `docs/contracts/m6-web.md`) and pull requests (ADR-031, `docs/contracts/m6.md`), plus CI on GitHub (ADR-030). The M2 to M6 grills are still owed, and the M0 and M1 grills ended early at the user's request; their revisit items are in `docs/PROGRESS.md`. See `docs/PROGRESS.md` for status and `docs/DECISIONS.md` for every design decision (ADRs).
+**M9: the extras (member 2), and M5b: packfiles (member 1), side by side.** M9 now: issues, contract `docs/contracts/m9-issues.md`, ADR-033; then squash merge and webhooks, each in its own pull request. Secrets and artifacts only after talking to member 1. M5b: `docs/contracts/m5b.md` and ADR-020, in pull request 11. M0 to M8 are built and merged into main: M7 (`docs/contracts/m7.md`, ADR-018, ADR-019), M8 (`docs/contracts/m8.md`, ADR-006, ADR-032). The M2 to M8 grills are still owed, and the M0 and M1 grills ended early at the user's request; their revisit items are in `docs/PROGRESS.md`. See `docs/PROGRESS.md` for status and `docs/DECISIONS.md` for every design decision (ADRs).
 
 ## Stack (ADR-001)
 
@@ -59,7 +59,8 @@ docker compose up -d --wait                       # our PostgreSQL, port 5434
 
 - `src/tgit/`: the `tgit` package. The `tgit` command maps to `tgit.cli:main`.
 - `tests/`: pytest. `conftest.py` has the `scratch` fixture and the `git` fixture (the isolated real-Git oracle, `run_git`; always pass `cwd=scratch`).
-- `src/forge/`: the Forge server (from M5).
+- `src/forge/`: the Forge server (from M5), with the workflow engine (M7) and the rules of deployment (M8).
+- `src/runner/` and `src/deployer/`: the programs that run jobs (M7) and deployments (M8) in Docker.
 - `docs/`: BRIEF, DECISIONS (ADRs), PROGRESS, `contracts/` (interfaces between teams), and `learning/NN-<topic>.md` notes.
 
 ## Windows rules (must follow)
@@ -69,4 +70,4 @@ docker compose up -d --wait                       # our PostgreSQL, port 5434
 - `tgit` reads and writes files in **binary mode**. Tree entries default to mode `100644`, because Windows has no exec bit.
 - Tests create `.tgit` repos **only under pytest's `tmp_path`**, never in the project root.
 - The project's own repo has `core.autocrlf false` and `.gitattributes` `* -text`, so files are stored byte-for-byte.
-- Docker must be running before M5 (PostgreSQL) and M7 (runners).
+- Docker must be running before M5 (PostgreSQL) and M7 (runners), and for M8 (deployments).

@@ -1,39 +1,30 @@
 # Next
 
-Updated 2026-12-30. M6 and M7 are merged into main (pull requests #1 to #8). The pull request rules are in `docs/contracts/m6.md`, the page rules in `docs/contracts/m6-web.md`.
+Updated 2026-12-31. M0 to M8 are merged into main (pull requests #1 to #10). The pull request rules are in `docs/contracts/m6.md`, the page rules in `docs/contracts/m6-web.md`, deployment in `docs/contracts/m8.md`.
 
-## Member 1: M7, the workflow engine (built and merged)
+## Member 1: M5b, packfiles
 
-- Contract `docs/contracts/m7.md`, decisions ADR-018 and ADR-019.
-- Owed: learning note 13, and the grills for M2 to M6.
+- Contract `docs/contracts/m5b.md`, decision ADR-020. Part 1 is in pull request 11.
+- Owed: learning note 13, and the grills for M2 to M8.
 - For new pages: a name from a repo gets the class `name` (its spaces stay visible), and a page that lists things has a limit and says how much it leaves out.
 
-## Member 2: M8, deployment (built, in review)
+## Member 2: M9, the extras
 
-**In one sentence:** after a merge, the tested commit of `main` becomes one image, and that same image goes through dev, qa and uat to prod, with an approval before prod and a way back.
+One extra is one pull request: issues, squash merge, webhooks. Then secrets and artifacts, after talking to member 1.
 
-```text
-main is green -> build image -> dev -> qa -> uat -> [approval] -> prod
-                                 a failed smoke test stops here, and the old version stays
-```
+### Issues (built, in review: pull request 12)
 
-The rules are in `docs/contracts/m8.md`, the reasons in ADR-006 and ADR-032.
+**In one sentence:** somebody writes down a bug or a task, others discuss it, and merging a pull request that says `Fixes #12` closes it.
 
-### Steps
+The rules are in `docs/contracts/m9-issues.md`, the reasons in ADR-033.
 
-1. Done: the Linux job on GitHub for the Docker tests of M7, which member 1 left to us.
-2. Done: contract `docs/contracts/m8.md`, ADR-006 and ADR-032. Reviewed by member 1 on 2026-12-30, and changed after it (section 11).
-3. Done: reading `deploy.yml`, and the tables: releases, environments, deployments.
-4. Done: the rules: green commit to release, the order of the environments, approval, rollback, a newer release replacing one that waits.
-5. Done: the routes for the deployer, and its token.
-6. Done: the deployer: build, start, smoke test, switch, back again, clean up old images.
-7. Done: the demo: `examples/prices` gets `/predict` and `/health`, with the standard library only.
-8. Done: the pages: tab "Deployments" with what runs where, Approve, Reject, Roll back, Try again, and the logs.
-9. Done: the whole story of the brief as a test (`tests/test_story_deploy.py`), with two broken versions, one that is wrong and passes, and the rollback. Learning note 15.
+1. Done: the plan: contract, ADR-033, and the shared notes brought up to date.
+2. Done: the tables, one row of numbers for issues and pull requests, and the API.
+3. Done: `Fixes #12`: reading it, and closing the issues at the merge, also after a crash.
+4. Done: the pages: tab "Issues", the list, one issue, a new one, and `#12` as a link.
+5. Done: the story as a test (`tests/test_story_issues.py`), and learning note 16.
 
-One pull request for steps 3 to 9, once all of it is done.
-
-**Still free:** M5b (packfiles and deltas), clean-up of old tokens and unused objects, the server on Linux and Mac.
+**Still free:** clean-up of old tokens and unused objects, trying the server on a Mac.
 
 ## Known limits
 

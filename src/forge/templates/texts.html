@@ -1,0 +1,2 @@
+{# A text of a stranger, made of parts: (text, address or nothing). On one line, for <pre>. #}
+{% macro linked(parts) %}{% for text, href in parts %}{% if href %}<a href="{{ href }}">{{ text }}</a>{% else %}{{ text }}{% endif %}{% endfor %}{% endmacro %}

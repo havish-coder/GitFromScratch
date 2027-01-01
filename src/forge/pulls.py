@@ -18,7 +18,7 @@ import psycopg
 from fastapi import Depends, HTTPException, Request
 from fastapi.responses import Response
 
-from forge import db, jobs_db, pulls_db
+from forge import db, issues_db, jobs_db, pulls_db
 from forge.app import Body, check_role, find_access, json_body
 from forge.db import Taken
 from forge.protection import Protection, blocked, counting
@@ -286,6 +286,7 @@ def open_pull(pool, storage, user, owner, name, *, source, title, body):
     try:
         with pool.connection() as conn:
             pull = pulls_db.add_pull(conn, repo.id, user.id, source, title, body)
+            issues_db.link(conn, repo.id, pull.id, issues_db.fixed_numbers(title, body))
             jobs_db.add_event(conn, repo.id, user.id, "pull request", source, tips[source])
     except Taken:
         raise Rejected("exists") from None
@@ -321,6 +322,7 @@ def show_pull(pool, storage, user, owner, name, *, number):
         comparison = Comparison(None, [], len(ahead), len(behind), None)
     with pool.connection() as conn:
         rules = _rules(conn, repo, pull, comparison, head)
+        fixes = issues_db.fixed_by(conn, pull.id)
     counted = counting(rules.reviews, head, pull.author.name)
     required = rules.protection.checks if rules.protection else []
     return {
@@ -343,6 +345,7 @@ def show_pull(pool, storage, user, owner, name, *, number):
         ],
         "ended": None if is_open else {
             "by": pull.ended_by.name, "at": _time(pull.ended), "commit": pull.made},
+        "fixes": [issue._asdict() for issue in fixes],
     }
 
 
@@ -508,7 +511,11 @@ def merge_pull(pool, storage, user, owner, name, *, number, head):
 
 
 def _move(pool, folder, repo, main_name, move, made):
-    """Move main to `made`, then make the rows say what main says."""
+    """Move main to `made`, then make the rows say what main says.
+
+    Main's lock is its new file, so it is gone once main has moved: from then on the next
+    merge may have a plan of its own, and only ours is settled here.
+    """
     failure = None
     try:
         move(made)
@@ -517,7 +524,7 @@ def _move(pool, folder, repo, main_name, move, made):
     tip = refs.branches(folder).get(main_name)
     try:
         with pool.connection() as conn:
-            settle(conn, folder, repo.id, tip)
+            settle(conn, folder, repo.id, tip, only=made)
     except psycopg.Error as error:  # whoever holds main next does it
         log.error("repo %s: %s is at %s, but the rows of its pull requests are not settled (%s)",
                   repo.id, main_name, tip, type(error).__name__)
@@ -591,16 +598,24 @@ def set_protection(pool, storage, user, owner, name, *, protection):
 # --- putting things right ------------------------------------------------------
 
 
-def settle(conn, repo, repo_id, tip):
+def settle(conn, repo, repo_id, tip, only=None):
     """Make the rows say what main says, after a merge that was cut off.
 
-    `tip` is where main is. The caller holds main's lock, and commits. A plan whose commit
-    main reaches has happened: the row is finished and the move logged. Any other plan never
-    will, as nobody but its merge moves main to that commit, and that merge had the lock.
+    `tip` is where main is. The caller commits, and either holds main's lock or names the
+    commit of its own plan, the `only` one to look at. A plan whose commit main reaches has
+    happened: the row is finished, its issues are closed and the move is logged. Any other plan
+    never will, as nobody but its merge moves main to that commit, and that merge had the lock.
     """
     for pull in pulls_db.planned(conn, repo_id):
+        if only not in (None, pull.made):
+            continue
+        # The merge itself may be writing the same rows just now: wait for it, then look again.
+        now = pulls_db.find_pull(conn, repo_id, pull.number, lock=True)
+        if (now.state, now.made) != ("open", pull.made):
+            continue
         if _happened(repo, tip, pull):
             pulls_db.finish_merge(conn, pull.id)
+            issues_db.close_fixed(conn, pull.id, pull.ended_by.id)
             db.add_push(
                 conn, repo_id, pull.ended_by.id, refs.read_head(repo)[0], pull.base, pull.made,
                 False)

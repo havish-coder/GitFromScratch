@@ -1,11 +1,12 @@
 """M6: many people at once (m6.md section 6). Each test lets threads start together."""
 
 import threading
+import time
 
 import pytest
 
 from conftest import run_git
-from forge import pulls_db
+from forge import pulls, pulls_db
 from pull_helpers import plain, team  # noqa: F401
 
 pytest_plugins = ["forge_fixtures"]
@@ -174,3 +175,93 @@ def test_the_source_moves_during_the_merge(team):
         reply = team.merge(head)
     assert (reply.status, reply.json["reason"]) == (409, "head moved")
     assert team.shop.branches()["main"] == team.main
+
+
+# Moving main renames its lock file onto the branch. So the lock is gone at that moment, and
+# somebody else can be there before the merge has written its rows. These two make it happen.
+
+
+def start(job):
+    """Run the job in a thread; a function that waits for its result."""
+    results = []
+    thread = threading.Thread(target=lambda: results.append(job()), daemon=True)
+    thread.start()
+
+    def result():
+        thread.join(30)
+        assert results, "it never came back"
+        return results[0]
+
+    return result
+
+
+def test_a_close_while_the_merge_writes_its_rows(team, pushes, monkeypatch):
+    head = team.branch("story-a", {"f": plain(l2=b"a"), "g": b"g\n"})
+    team.open()
+    before, real, closing = len(pushes()), pulls_db.finish_merge, []
+
+    def finish(conn, pull_id):
+        real(conn, pull_id)
+        if not closing:  # the merge: its row is written, but not committed
+            closing.append(start(lambda: team.ask("dan", "POST", "/pulls/1/close")))
+            wait_for_a_lock(team)
+
+    monkeypatch.setattr(pulls_db, "finish_merge", finish)
+    assert team.merge(head).status == 200
+    close = closing[0]()
+    assert (close.status, close.json["reason"]) == (409, "not open")
+    assert len(pushes()) == before + 1
+
+
+def wait_for_a_lock(team):
+    """Until somebody in our database waits for a row that another holds."""
+    for _ in range(1000):
+        with team.pool.connection() as conn:
+            if conn.execute(
+                "SELECT count(*) FROM pg_stat_activity"
+                " WHERE datname = current_database() AND wait_event_type = 'Lock'"
+            ).fetchone()[0]:
+                return
+        time.sleep(0.01)
+    raise AssertionError("nobody waits")
+
+
+def test_a_merge_leaves_the_plan_of_the_next_one_alone(team, pushes, monkeypatch):
+    heads = [team.branch(f"s{n}", {"f": plain(**{f"l{4 * n}": b"new"}), "g": b"g\n"})
+             for n in (1, 2)]
+    team.open("s1"), team.open("s2")
+    before, settle, move = len(pushes()), pulls.settle, pulls._move
+    moved, planned, settled = threading.Event(), threading.Event(), threading.Event()
+    second = []
+
+    def slow_move(*args):
+        if not second:  # the first merge
+            second.append(start(lambda: team.merge(heads[1], 2)))
+            moved.set()
+            return move(*args)
+        planned.set()  # the second: its plan is saved, main hasn't moved yet
+        assert settled.wait(20)
+        return move(*args)
+
+    def slow_settle(*args, **more):
+        if not moved.is_set() or settled.is_set() or threading.get_ident() != first[0]:
+            return settle(*args, **more)
+        assert planned.wait(20)  # the first merge looked where main is, then was held up
+        settle(*args, **more)
+        args[0].commit()
+        settled.set()
+
+    first = []
+
+    def remember(*args):
+        first.append(threading.get_ident())
+        return slow_move(*args)
+
+    monkeypatch.setattr(pulls, "_move", remember)
+    monkeypatch.setattr(pulls, "settle", slow_settle)
+    assert team.merge(heads[0], 1).status == 200
+    assert second[0]().status == 200
+    with team.pool.connection() as conn:
+        states = [pulls_db.find_pull(conn, team.shop.id, n).state for n in (1, 2)]
+    assert states == ["merged", "merged"]
+    assert len(pushes()) == before + 2

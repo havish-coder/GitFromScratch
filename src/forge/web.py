@@ -18,7 +18,8 @@ from starlette.exceptions import HTTPException
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 from starlette.routing import Route
 
-from forge import auth, db, web_db, web_deploys, web_pulls, web_read, web_repo, web_runs
+from forge import (
+    auth, db, web_db, web_deploys, web_issues, web_pulls, web_read, web_repo, web_runs)
 from forge.app import FAULTS, RANK, find_access, read_body
 from tgit.repo import TgitError
 
@@ -301,10 +302,10 @@ def create_pages(pool, storage):
     def history(folder, base, request):
         return web_repo.history(folder, base, request, PAGE)
 
-    # --- pull requests, rules, runs and deployments ------------------------------
+    # --- issues, pull requests, rules, runs and deployments ----------------------
 
     def pull_answer(found, tab, page, *sent):
-        """What web_pulls, web_runs or web_deploys made: a page, or the address to go to."""
+        """What web_pulls and its like made: a page, or the address to go to."""
         repo = found.repo
         here = web_pulls.Here(
             (pool, storage, found.user, repo.owner, repo.name), found.user, found.role,
@@ -405,6 +406,19 @@ def create_pages(pool, storage):
             Route("/{owner}/{name}/commits/{hash}", reading("history", web_repo.one_commit)),
             Route("/{owner}/{name}/people", show_people),
             post("/{owner}/{name}/people", set_person),
+            Route("/{owner}/{name}/issues", pull_page("read", web_issues.listing, "issues")),
+            Route("/{owner}/{name}/issues/new", pull_page("read", web_issues.new_form, "issues")),
+            Route("/{owner}/{name}/issues/{number}", pull_page("read", web_issues.show, "issues")),
+            *(
+                # Closing may need more than this: issues.py asks for it.
+                post(f"/{{owner}}/{{name}}/issues/{path}", pull_action("read", act, "issues"))
+                for path, act in [
+                    ("new", web_issues.open_new),
+                    ("{number}/comments", web_issues.comment),
+                    ("{number}/close", web_issues.close),
+                    ("{number}/reopen", web_issues.reopen),
+                ]
+            ),
             Route("/{owner}/{name}/pulls", pull_page("read", web_pulls.listing)),
             Route("/{owner}/{name}/pulls/new", pull_page("write", web_pulls.new_form)),
             post("/{owner}/{name}/pulls/new", pull_action("write", web_pulls.open_new)),

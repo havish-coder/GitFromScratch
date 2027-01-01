@@ -7,8 +7,8 @@ This file is for the second member of the team and their Claude Code. It says wh
 ```text
 You are joining TinyForge as the second member of the team. The other member works with their own
 Claude Code on the same repo.
-1. Read HANDOVER.md completely, then docs/PROGRESS.md, docs/contracts/m6.md and ADR-031 in
-   docs/DECISIONS.md. Read other ADRs only when your task touches them.
+1. Read HANDOVER.md completely, then docs/PROGRESS.md, docs/contracts/m9-issues.md and
+   ADR-033 in docs/DECISIONS.md. Read other ADRs only when your task touches them.
 2. Do the setup in HANDOVER.md section 4 and run the quick tests. Tell me what failed.
 3. Tell me in ten lines or fewer what works today and what our task is (section 7).
 4. Make a plan for the task and wait for my "go". Work on a branch, never on main.
@@ -22,8 +22,10 @@ A small, self-hosted version of Git + GitHub + GitHub Actions + deployment, writ
 
 ```
  tgit (our own Git)  ──push──►  Forge server  ──events──►  Workflow engine  ──►  dev → qa → uat → prod
-      M1 to M4                  M5, M6 (done)                   M7 (now)                M8
+      M1 to M4                     M5, M6                          M7                      M8
 ```
+
+All of this is built. What is left are the extras (M9) and packfiles (M5b).
 
 **Finished means:** three people each take a story. A merges, B conflicts and is fixed by hand, C merges cleanly, and every merge to `main` is built, tested and deployed, with a rollback (brief, section 1.5).
 
@@ -33,12 +35,14 @@ A small, self-hosted version of Git + GitHub + GitHub Actions + deployment, writ
 |---|---|---|
 | **tgit, local** (M1 to M4) | `init add commit status log diff branch switch checkout reset merge` and the low-level commands | `src/tgit/` |
 | **tgit, remote** (M5) | `login clone remote fetch push pull config` | `src/tgit/remote.py`, `forge_api.py`, `config.py`, `transfer.py` |
-| **Forge server** (M5, M6) | accounts, tokens, repos, roles (read/write/admin), fetch, push, push log, pull requests, protection of `main`, web pages | `src/forge/` |
+| **Forge server** (M5, M6) | accounts, tokens, repos, roles (read/write/admin), fetch, push, push log, pull requests, protection of `main`, issues (M9), web pages | `src/forge/` |
+| **Workflows** (M7) | YAML files in the repo start jobs in Docker, on a push, a pull request, a time or by hand; logs and checks | `src/forge/engine.py`, `workflow.py`, `jobs_db.py`, `runs.py`, `src/runner/` |
+| **Deployment** (M8) | a green commit of `main` becomes one image and goes through dev, qa and uat to prod, with an approval and a way back | `src/forge/deploy*.py`, `src/deployer/` |
 | **CI** (M6) | tests run on every push and pull request | `.github/workflows/tests.yml` |
 
 - Objects are byte for byte Git's. Real `git fsck` accepts our repos, and real Git is the answer key in the tests.
 - Only `tgit` can talk to the server. Real `git clone` can't: we use our own transfer format.
-- The first half of the acceptance story (A, B and C through the server) runs as a test: `tests/test_story.py`.
+- The whole acceptance story runs as a test, with real containers: `tests/test_story_deploy.py`.
 
 **Added in M6:** pull requests (open, review, merge, protection of `main`) and the web pages (sign in, files, history, commits, pull request pages). Member 1 wrote the pages in `web*.py`, member 2 the pull requests in `pulls*.py`, `protection.py` and `web_pulls.py`.
 
@@ -112,13 +116,14 @@ docker compose up -d --wait
 .\.venv\Scripts\python -m forge --port 8010
 ```
 
-**Only Windows is tested.** The server's start-up uses `msvcrt`, which exists only on Windows. On Mac or Linux tell us first: making it portable is then your first task.
+**Windows is what we test everything on.** The container tests, with the server, the engine and the deployment story, also run on Linux on GitHub. Nobody has tried a Mac.
 
 ## 5. Rules for both of us
 
 1. **Never push to `main`.** One branch per task (for example `m7-runner`), then a pull request on GitHub. The other member reviews it.
 2. **Plan first, tests first.** Write a short plan and get your human's "go". Then failing tests, then the smallest code that passes.
 3. **One owner per file.** Section 6 says who owns what. If you need a change in the other's file, ask in the pull request or in an issue.
+   Member 2 doesn't change these without asking first: `objects.py`, `packfile.py`, `delta.py`, `transfer.py`, `refs.py`, `remote.py` and `cli.py` in `src/tgit`, and `storage.py` and `__main__.py` in `src/forge`.
 4. **Contracts.** What both sides build against is written down first, in `docs/contracts/`. Change a contract only in a pull request that both have agreed to.
 5. **Decisions** go into `docs/DECISIONS.md` as a short ADR. To avoid clashes, member 1 uses the numbers 017 to 029, member 2 uses 030 and up.
 6. **Commits carry no Claude lines:** no `Co-Authored-By: Claude`, no "Generated with Claude Code", in commits or pull requests.
@@ -127,15 +132,15 @@ docker compose up -d --wait
 9. **Keep it small.** `tgit` uses the standard library only. No new dependency without asking.
 10. The grills and learning notes in `docs/BRIEF.md` belong to the repo's owner. Ask your own human whether they want them too.
 
-## 6. Who owns what (agreed 2026-12-25)
+## 6. Who owns what (updated 2026-12-31)
 
-M6 is merged into main. Member 2's pull request pages are in `src/forge/web_pulls.py`; their rules are in `docs/contracts/m6-web.md`, section 5.
+M0 to M8 are merged into main. Member 2's pull request pages are in `src/forge/web_pulls.py`; their rules are in `docs/contracts/m6-web.md`, section 5.
 
 | | Member 1 (repo owner) | Member 2 (you) |
 |---|---|---|
-| **Done** | M5; M6 web pages (sign in, files, history, commits) | CI on GitHub; M6 pull requests (server and pages) |
-| **Now** | M7: workflow engine and Docker runner | M8 plan (environments and deployment), or M5b: packfiles |
-| **Files** | `src/tgit/*`, `src/forge/app.py`, `storage.py`, `auth.py`, `web.py`, `web_db.py`, `web_read.py`, `web_repo.py`, and new M7 files | `.github/`, `src/forge/pulls.py`, `pulls_db.py`, `protection.py`, `web_pulls.py` and their tests |
+| **Done** | M5; M6 web pages (sign in, files, history, commits); M7 workflow engine and runner | CI on GitHub; M6 pull requests (server and pages); M8 deployment |
+| **Now** | M5b: packfiles and deltas | M9: issues, then squash merge, then webhooks |
+| **Files** | `src/tgit/*`, `src/runner/*`, `src/forge/app.py`, `storage.py`, `auth.py`, `__main__.py`, `web.py`, `web_db.py`, `web_read.py`, `web_repo.py`, and of M7: `engine.py`, `workflow.py`, `cron.py`, `jobs_db.py`, `runs.py`, `runner_api.py`, `web_runs.py` | `.github/`, `src/deployer/*`, `src/forge/pulls.py`, `pulls_db.py`, `protection.py`, `web_pulls.py`, `deploy*.py`, `web_deploys.py`, the new files of M9, and their tests |
 | **Shared, by agreement** | `src/forge/schema.sql`, `db.py`, `docs/contracts/m6.md` | the same |
 
 ## 7. Your tasks
@@ -144,14 +149,20 @@ M6 is merged into main. Member 2's pull request pages are in `src/forge/web_pull
 - **Task 1, CI on GitHub:** tests run on every push and pull request (`.github/workflows/tests.yml`, ADR-030).
 - **Task 2, pull requests (M6):** server in `src/forge/pulls.py`, `pulls_db.py`, `protection.py`; pages in `web_pulls.py`; contract `docs/contracts/m6.md`; ADR-031.
 
-**Now free (member 2 chooses one, then plans it and waits for the "go"):**
+- **Task 3, deployment (M8):** contract `docs/contracts/m8.md`; ADR-006 and ADR-032.
 
-| Task | Size | Depends on |
-|---|---|---|
-| M8 plan: build image, dev → qa → uat → prod, approval, rollback | large | M7 (the plan can start now; the build waits for M7) |
-| M5b: packfiles and deltas for transfer and storage | large | nothing |
-| Clean-up of old tokens and unused objects on the server | small | nothing |
-| Server on Linux and Mac | small to medium | nothing |
+**Now: M9, the extras, in this order.** One extra is one pull request, and each starts with a short plan and contract.
+
+| Extra | Where it stands |
+|---|---|
+| Issues | built, in review: contract `docs/contracts/m9-issues.md`, ADR-033, learning note 16 |
+| Squash merge | after issues |
+| Webhooks | after squash merge |
+| Secrets, artifacts | talk to member 1 first: they change the engine and the runner |
+
+Packfiles (M5b) are member 1's.
+
+**Free:** clean-up of old tokens and unused objects on the server; trying the server on a Mac.
 
 ## 8. Questions still open
-- M7: the exact YAML subset (ADR-005 is provisional). M8: how the environments are represented (ADR-006). The demo project (ADR-007).
+- How secrets reach a job, and how jobs hand files to each other (artifacts): for both members, before that part of M9.
