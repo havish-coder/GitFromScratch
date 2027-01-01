@@ -32,6 +32,7 @@ from tgit.objects import (
     write_tree,
 )
 from tgit.operations import abort_merge, merge, reset
+from tgit.packing import count_objects, gc, verify
 from tgit.patch import commit_summary, commits_patch, staged_patch, unstaged_patch
 from tgit.remote import clone, fetch, login, pull, push
 from tgit.refs import (
@@ -196,6 +197,32 @@ def _tree_line(mode, name, oid):
     else:
         shown, kind = 0o160000, b"commit"
     return b"%06o %s %s\t%s\n" % (shown, kind, oid.encode(), name)
+
+
+def cmd_gc(args):
+    _out(gc(find_repo(Path.cwd())).encode() + b"\n")
+
+
+def cmd_count_objects(args):
+    found = count_objects(find_repo(Path.cwd()))
+    for key in ("size", "size-pack", "size-garbage"):
+        found[key] //= 1024
+    if args.verbose:
+        text = "".join(f"{key}: {value}\n" for key, value in found.items())
+    else:
+        text = f"{found['count']} objects, {found['size']} kilobytes\n"
+    _out(text.encode())
+
+
+def cmd_verify_pack(args):
+    code = 0
+    for name in args.files:
+        text, wrong = verify(name, args.verbose)
+        if wrong:
+            _err(f"error: {wrong}")
+            code = 1
+        _out(text.encode("utf-8", "surrogateescape"))
+    return code
 
 
 def cmd_add(args):
@@ -532,6 +559,15 @@ def _build_parser():
     what.add_argument("-s", dest="size", action="store_true", help="size")
     what.add_argument("-p", dest="pretty", action="store_true", help="content")
     command.add_argument("hash")
+
+    subcommand("gc", cmd_gc, "put all objects into one pack")
+
+    command = subcommand("count-objects", cmd_count_objects, "how many objects, and how big")
+    command.add_argument("-v", dest="verbose", action="store_true", help="packs and garbage too")
+
+    command = subcommand("verify-pack", cmd_verify_pack, "check packs object by object")
+    command.add_argument("-v", dest="verbose", action="store_true", help="list the objects")
+    command.add_argument("files", nargs="+", metavar="<file>")
 
     command = subcommand("remote", cmd_remote, "list the remotes, or add one")
     command.add_argument("-v", dest="verbose", action="store_true", help="show the URLs")

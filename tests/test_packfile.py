@@ -940,3 +940,38 @@ def test_threads_reading_the_same_packs_get_the_right_objects(
 
     with ThreadPoolExecutor(8) as pool:
         assert list(pool.map(work, range(8))) == [[]] * 8
+
+
+# --- entries() (section 5) -------------------------------------------------------
+
+
+def as_entries(made_):
+    """[(name, start, end, crc)] by position, from `git verify-pack -v` and `git show-index`."""
+    shown = run_git("show-index", cwd=made_.repo, input=made_.idx.read_bytes()).decode()
+    crcs = {f[1]: int(f[2].strip("()"), 16) for f in map(str.split, shown.splitlines())}
+    rows = [(f[0], int(f[4]), int(f[4]) + int(f[3]), crcs[f[0]]) for f in made_.listing]
+    return sorted(rows, key=lambda r: r[1])
+
+
+@pytest.mark.parametrize("name", VARIANTS)
+def test_entries_are_what_git_says_by_position(packfile, git_packs, name):
+    made_ = git_packs(name)
+    pack = only_pack(packfile, made_.repo)
+    assert [tuple(e) for e in pack.entries()] == as_entries(made_)
+
+
+def test_entries_come_from_the_index_alone(packfile, tmp_path):
+    entries, _ = small()
+    data, rows = build_pack(entries)
+    path, _ = place(tmp_path, data, build_idx(rows, data[-20:]))
+    pack = only_pack(packfile, tmp_path)
+    path.unlink()
+    ends = [start for _, start, _ in rows[1:]] + [len(data) - 20]
+    expected = [(oid, start, end, crc) for (oid, start, crc), end in zip(rows, ends)]
+    assert [tuple(e) for e in pack.entries()] == expected
+
+
+def test_entries_of_an_empty_pack_are_none(packfile, tmp_path):
+    data, rows = build_pack([])
+    place(tmp_path, data, build_idx(rows, data[-20:]))
+    assert list(only_pack(packfile, tmp_path).entries()) == []
